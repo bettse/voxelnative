@@ -533,11 +533,57 @@ struct ContentView: View {
             // posts (rare), reveal the world anyway after 45s rather than
             // hanging on the launcher forever.
             let stallDeadline = Date().addingTimeInterval(45)
+            // The compositor can hand us a layer that starts paused and stays
+            // paused: two launches on 2026-11-28 logged "[layer] paused" the
+            // instant the render loop started and never "running again", so
+            // the launcher went away on "world ready" and the player stood in
+            // passthrough with nothing to look at. So: keep the launcher until
+            // frames are actually rendering (immersiveSpaceState == .open), and
+            // if the layer is still paused six seconds after the world is ready,
+            // close the space and open it again once. Exit to menu + Play was
+            // the manual cure, this is the same thing done for them.
+            // A second six seconds paused after the reopen counts as a failure:
+            // back to the launcher with the reason, never into passthrough.
+            var pausedSince: Date? = nil, reopened = false, displayFailed = false
             while true {
-                if appModel.worldReady { break }                 // world is up
+                let rendering = appModel.immersiveSpaceState == .open
+                if appModel.worldReady && rendering { break }    // world is up and on screen
                 if case .failed = appModel.connPhase { break }   // give up, show reason
                 if Date() >= stallDeadline { break }
+                if appModel.worldReady && !rendering {
+                    if pausedSince == nil { pausedSince = Date() }
+                    else if Date().timeIntervalSince(pausedSince!) > 6 {
+                        if !reopened {
+                            reopened = true
+                            print("[launcher] layer not running 6 s after the world got ready; reopening the space"); fflush(stdout)
+                            appModel.exitingByUser = true            // not a system close: no resume dance
+                            await dismissImmersiveSpace()
+                            appModel.immersiveSpaceState = .inTransition
+                            let r = await openImmersiveSpace(id: appModel.immersiveSpaceID)
+                            print("openImmersiveSpace(reopen) -> \(r)"); fflush(stdout)
+                            pausedSince = Date()
+                        } else {
+                            print("[launcher] layer still not running after the reopen: display failure"); fflush(stdout)
+                            sessionNote("display failure: layer paused at launch, reopen didn't help")
+                            displayFailed = true
+                            break
+                        }
+                    }
+                }
                 try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if pausedSince != nil, appModel.immersiveSpaceState == .open {
+                print("[launcher] layer running after a pause of \(Int(Date().timeIntervalSince(pausedSince!))) s"); fflush(stdout)
+            }
+            if displayFailed {
+                appModel.exitingByUser = true
+                await dismissImmersiveSpace()
+                appModel.immersiveSpaceState = .closed
+                appModel.session.stop()
+                try? await Task.sleep(nanoseconds: 300_000_000)   // let the stop's phase land first
+                appModel.connPhase = .failed("the headset's display didn't start; try Play again")
+                connecting = false
+                return
             }
             if case .failed = appModel.connPhase {
                 await dismissImmersiveSpace()

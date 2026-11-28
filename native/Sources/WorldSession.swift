@@ -1357,6 +1357,12 @@ final class WorldSession {
             // 12 is "the server crashed": Eric's restarts itself, so retry like a
             // server fail, unless it keeps crashing the moment we arrive (a
             // broken spot under our feet crashed it five times in two minutes).
+            if code == 12 {
+                // Where we stood when the server fell over, so a run of crashes
+                // can be read for a place or an action without replaying the log.
+                let f = self.player.snapshot().feet
+                print("[session] server crashed while we stood at (\(Int(f.x.rounded())), \(Int(f.y.rounded())), \(Int(f.z.rounded()))) \(Self.clockTime())"); fflush(stdout)
+            }
             let crashLoop = code == 12 && !self.crashRetryAllowed()
             if crashLoop { reason += " It crashed every time you joined here; something at this spot breaks the server." }
             if !crashLoop, self.client.deniedReconnect || code == 8 || code == 9 || code == 12 {
