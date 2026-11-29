@@ -837,6 +837,32 @@ actor Renderer {
     }
     private func handPose(left: Bool) -> simd_float4x4? { left ? poseLeft : poseRight }
 
+    // Calibration for the gripped-tool pose: every two seconds, the right
+    // controller's anchor and grip axes expressed in head space (right/up/
+    // forward components) and world up in anchor space. Held like a hammer
+    // with the knuckles forward, the axis that reads "up" is the handle and
+    // the one that reads "forward" is the knuckles; two screenshots of the
+    // tool coming out wrong were not enough to tell which is which.
+    private var gripCalLast: TimeInterval = 0
+    private func logGripCalibration(head: simd_float4x4) {
+        let now = CACurrentMediaTime()
+        guard now - gripCalLast > 2, let r = poseRight else { return }
+        gripCalLast = now
+        let hr = simd_normalize(SIMD3<Float>(head.columns.0.x, head.columns.0.y, head.columns.0.z))
+        let hu = simd_normalize(SIMD3<Float>(head.columns.1.x, head.columns.1.y, head.columns.1.z))
+        let hf = -simd_normalize(SIMD3<Float>(head.columns.2.x, head.columns.2.y, head.columns.2.z))
+        func inHead(_ c: SIMD4<Float>) -> String {
+            let w = SIMD3<Float>(c.x, c.y, c.z)
+            return String(format: "(r%+.2f u%+.2f f%+.2f)", simd_dot(w, hr), simd_dot(w, hu), simd_dot(w, hf))
+        }
+        var line = "[acc] right anchor axes in head space: x=\(inHead(r.columns.0)) y=\(inHead(r.columns.1)) z=\(inHead(r.columns.2))"
+            + String(format: " worldUp in anchor=(%.2f %.2f %.2f)", r.columns.0.y, r.columns.1.y, r.columns.2.y)
+        if let g = gripRight {
+            line += " grip: x=\(inHead(g.columns.0)) y=\(inHead(g.columns.1)) z=\(inHead(g.columns.2))"
+        }
+        print(line); fflush(stdout)
+    }
+
     /// One-euro filter (Casiez et al.) for a 3-vector: heavy smoothing when
     /// the signal barely moves, almost none when it moves fast, so natural
     /// hand tremor stops shaking the pointer without making real motion lag.
@@ -3067,6 +3093,7 @@ actor Renderer {
             appModel.player.setOriginLift(appModel.player.eyeHeight)
         }
         appModel.player.setHeadXform(head)   // for head-locked overlays (Kogane menu, death text)
+        logGripCalibration(head: head)
         pointerPose = smoothedPointerPose(handPose(left: false), at: time)
         appModel.player.setRightHand(pointerPose)   // inventory pointer ray
         appModel.player.setLeftHand(handPose(left: true))   // wrist-twist hotbar
