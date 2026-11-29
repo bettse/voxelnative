@@ -355,29 +355,16 @@ actor Renderer {
     private var accessoryTracking: AccessoryTrackingProvider?
     private let accessoryLock = NSLock()
     private nonisolated(unsafe) var accessoryXforms: [String: simd_float4x4] = [:]
-    // Same keys: origin-from-grip for a controller that labels its grip (the
-    // PSVR2 Sense does). Measured on the Sense (2026-11-28 log, grip relative
-    // to anchor): +X is the anchor's +X, +Y is tilted 35 degrees back from
-    // the anchor's up, -Z is 35 degrees up from the anchor's forward. The
-    // anchor's -Z is the aim (the panel ray uses it), so the only axis that
-    // can be the handle is grip +Y: up the handle toward its top, leaning
-    // back the way the Sense's handle does when the ring points forward.
-    // -Z is forward out of the knuckles, +X out the back of the right hand.
-    // (Not OpenXR's grip, which puts the handle on -Z.)
-    private nonisolated(unsafe) var accessoryGripXforms: [String: simd_float4x4] = [:]
-    private nonisolated(unsafe) var gripLogged: Set<String> = []
+    // The Sense's anchor frame, measured with the controller held like a
+    // hammer (2026-11-28 22:24 log, axes in head space): +X to the right, +Y
+    // straight up the handle, -Z straight forward out of the knuckles. So
+    // the anchor is the frame a gripped tool lives in. ARKit's "grip"
+    // location is tilted 43 degrees back from it and "aim" tilted down, and
+    // posing the tool in either put it out of the knuckles or back along the
+    // forearm (Eric's axe and hoe shots that day).
     // Key -> when its tracking dropped; the stale pose above stays for accessoryGrace.
     private nonisolated(unsafe) var accessoryLost: [String: TimeInterval] = [:]
     private static let accessoryGrace: TimeInterval = 0.5
-    /// origin-from-grip for an accessory anchor, nil when the accessory has no
-    /// grip label (ARKit then hands back the anchor's own space).
-    private static func gripTransform(of a: AccessoryAnchor) -> simd_float4x4? {
-        let g = a.coordinateSpace(for: .grip, correction: .rendered).ancestorFromSpaceTransformFloat().matrix
-        let o = a.originFromAnchorTransform
-        let same = simd_length(g.columns.0 - o.columns.0) < 1e-4 && simd_length(g.columns.1 - o.columns.1) < 1e-4
-            && simd_length(g.columns.2 - o.columns.2) < 1e-4 && simd_length(g.columns.3 - o.columns.3) < 1e-4
-        return same ? nil : g
-    }
     // The provider the session is running, read per frame (under accessoryLock)
     // to predict controller poses for the frame's display time.
     private nonisolated(unsafe) var runningAccessoryProvider: AccessoryTrackingProvider?
@@ -638,19 +625,6 @@ actor Renderer {
                 let now = CACurrentMediaTime()
                 if a.isTracked {
                     self.accessoryXforms[key] = a.originFromAnchorTransform
-                    let grip = Self.gripTransform(of: a)
-                    if let grip { self.accessoryGripXforms[key] = grip } else { self.accessoryGripXforms.removeValue(forKey: key) }
-                    if !self.gripLogged.contains(key) {
-                        self.gripLogged.insert(key)
-                        if let grip {
-                            // anchor-from-grip, so the log says how the handle sits relative to the aim.
-                            let rel = a.originFromAnchorTransform.inverse * grip
-                            let f: (SIMD4<Float>) -> String = { String(format: "(%.2f %.2f %.2f %.2f)", $0.x, $0.y, $0.z, $0.w) }
-                            print("[acc] \(key) grip relative to anchor: x=\(f(rel.columns.0)) y=\(f(rel.columns.1)) z=\(f(rel.columns.2)) t=\(f(rel.columns.3))"); fflush(stdout)
-                        } else {
-                            print("[acc] \(key) has no grip label; tools follow the aim axis"); fflush(stdout)
-                        }
-                    }
                     if let lost = self.accessoryLost.removeValue(forKey: key) {
                         print("[acc] \(key) tracking back after \(String(format: "%.2f", now - lost)) s"); fflush(stdout)
                     }
@@ -697,14 +671,6 @@ actor Renderer {
         } else {
             accessoryXforms["simRight"] = hand(0.16)
         }
-        // A grip for the fake right controller, so the gripped-tool pose can
-        // be previewed here: the Sense's measured grip relative to its anchor
-        // (handle +Y leaning 35 degrees back, see accessoryGripXforms).
-        var g = matrix_identity_float4x4
-        g.columns.1 = SIMD4<Float>(0, 0.82, 0.57, 0)
-        g.columns.2 = SIMD4<Float>(0, -0.57, 0.82, 0)
-        g.columns.3 = SIMD4<Float>(-0.02, -0.02, 0, 1)
-        accessoryGripXforms["simRight"] = accessoryXforms["simRight"]! * g
         accessoryLock.unlock()
     }
     #endif
@@ -793,19 +759,15 @@ actor Renderer {
     // accessory lock, copied the dict and lowercased every key (perf review #7).
     private var poseFrame: UInt64 = .max
     private var poseLeft: simd_float4x4?, poseRight: simd_float4x4?
-    private var gripLeft: simd_float4x4?, gripRight: simd_float4x4?   // see accessoryGripXforms
-    private func gripPose(left: Bool) -> simd_float4x4? { left ? gripLeft : gripRight }
     private func resolveHandPoses(frameIndex: UInt64, at time: TimeInterval?) {
         guard poseFrame != frameIndex else { return }
         poseFrame = frameIndex
         accessoryLock.lock()
         var acc = accessoryXforms
-        var grips = accessoryGripXforms
         let provider = runningAccessoryProvider
         let now = CACurrentMediaTime()
         for (k, lost) in accessoryLost where now - lost > Self.accessoryGrace {
             acc.removeValue(forKey: k)    // past the grace, fall through to the bare hand
-            grips.removeValue(forKey: k)
         }
         accessoryLock.unlock()
         // Predict each controller to when this frame is shown. The anchorUpdates
@@ -814,20 +776,16 @@ actor Renderer {
         // update arrived late (Eric: the inventory dot "stutters and slows").
         if let provider, let time {
             for a in provider.latestAnchors where a.isTracked {
-                let pa = provider.predictAnchor(for: a, at: time) ?? a
-                let key = "\(a.accessory.inherentChirality)"
-                acc[key] = pa.originFromAnchorTransform
-                if grips[key] != nil, let g = Self.gripTransform(of: pa) { grips[key] = g }
+                let m = (provider.predictAnchor(for: a, at: time) ?? a).originFromAnchorTransform
+                acc["\(a.accessory.inherentChirality)"] = m
             }
         }
         var l: simd_float4x4? = nil, r: simd_float4x4? = nil
-        var gl: simd_float4x4? = nil, gr: simd_float4x4? = nil
         for (k, m) in acc {
             let lk = k.lowercased()
-            if l == nil, lk.contains("left") { l = m; gl = grips[k] }
-            if r == nil, lk.contains("right") { r = m; gr = grips[k] }
+            if l == nil, lk.contains("left") { l = m }
+            if r == nil, lk.contains("right") { r = m }
         }
-        gripLeft = gl; gripRight = gr
         if (l == nil || r == nil), HandTrackingProvider.isSupported, handTracking.state == .running {
             let a = handTracking.latestAnchors
             if l == nil, let h = a.leftHand, h.isTracked { l = h.originFromAnchorTransform }
@@ -838,11 +796,10 @@ actor Renderer {
     private func handPose(left: Bool) -> simd_float4x4? { left ? poseLeft : poseRight }
 
     // Calibration for the gripped-tool pose: every two seconds, the right
-    // controller's anchor and grip axes expressed in head space (right/up/
-    // forward components) and world up in anchor space. Held like a hammer
-    // with the knuckles forward, the axis that reads "up" is the handle and
-    // the one that reads "forward" is the knuckles; two screenshots of the
-    // tool coming out wrong were not enough to tell which is which.
+    // controller's anchor axes expressed in head space (right/up/forward
+    // components) and world up in anchor space. Held like a hammer with the
+    // knuckles forward, the axis that reads "up" is the handle and the one
+    // that reads "forward" is the knuckles. (2026-11-28: +Y and -Z.)
     private var gripCalLast: TimeInterval = 0
     private func logGripCalibration(head: simd_float4x4) {
         let now = CACurrentMediaTime()
@@ -855,11 +812,8 @@ actor Renderer {
             let w = SIMD3<Float>(c.x, c.y, c.z)
             return String(format: "(r%+.2f u%+.2f f%+.2f)", simd_dot(w, hr), simd_dot(w, hu), simd_dot(w, hf))
         }
-        var line = "[acc] right anchor axes in head space: x=\(inHead(r.columns.0)) y=\(inHead(r.columns.1)) z=\(inHead(r.columns.2))"
+        let line = "[acc] right anchor axes in head space: x=\(inHead(r.columns.0)) y=\(inHead(r.columns.1)) z=\(inHead(r.columns.2))"
             + String(format: " worldUp in anchor=(%.2f %.2f %.2f)", r.columns.0.y, r.columns.1.y, r.columns.2.y)
-        if let g = gripRight {
-            line += " grip: x=\(inHead(g.columns.0)) y=\(inHead(g.columns.1)) z=\(inHead(g.columns.2))"
-        }
         print(line); fflush(stdout)
     }
 
@@ -1285,35 +1239,21 @@ actor Renderer {
                 // Diagonal (handle to tip) -> icon +X, handle corner at the origin.
                 let iconDiag = matrix4x4_rotation(radians: -.pi / 4, axis: SIMD3(0, 0, 1))
                              * matrix4x4_translation(0.35 * size, 0.35 * size, 0)
-                let held: simd_float4x4
-                if let grip = gripPose(left: false) {
-                    // The controller labels its grip (PSVR2 Sense, see
-                    // accessoryGripXforms): +Y up the handle, -Z forward out of
-                    // the knuckles, +X out the back of the hand. The tool runs
-                    // up the handle, head above the fist, edge toward the
-                    // knuckles, flat against the palm: icon +X -> +Y, icon -Y
-                    // (the edge) -> -Z, icon +Z (the flat) -> +X, a cyclic
-                    // swap of the axes. The handle corner sits 4 cm below the
-                    // palm, so the handle end pokes out of the bottom of the fist.
-                    var cyc = matrix_identity_float4x4
-                    cyc.columns.0 = SIMD4<Float>(0, 1, 0, 0)
-                    cyc.columns.1 = SIMD4<Float>(0, 0, 1, 0)
-                    cyc.columns.2 = SIMD4<Float>(1, 0, 0, 0)
-                    held = grip * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
-                         * matrix4x4_translation(0.0, -0.04 + dipY, 0.0)
+                // Held like a hammer the Sense's anchor reads +Y up the handle and
+                // -Z forward out of the knuckles (measured, see
+                // accessoryXforms). The tool runs up +Y, head above the fist,
+                // edge toward the knuckles on -Z, flat against the palm on
+                // +-X: icon +X -> +Y, icon -Y (the edge) -> -Z, icon +Z (the
+                // flat) -> +X, a cyclic swap of the axes. The handle corner
+                // sits 5 cm below the anchor so the handle end pokes out of
+                // the bottom of the fist.
+                var cyc = matrix_identity_float4x4
+                cyc.columns.0 = SIMD4<Float>(0, 1, 0, 0)
+                cyc.columns.1 = SIMD4<Float>(0, 0, 1, 0)
+                cyc.columns.2 = SIMD4<Float>(1, 0, 0, 0)
+                let held = hand * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
+                         * matrix4x4_translation(0.0, -0.05 + dipY, 0.0)
                          * cyc * iconDiag
-                } else {
-                    // No grip label (bare hands, other controllers): the old
-                    // pose, run forward along the aim axis and tipped up 20
-                    // degrees. On the Sense this put the axe head up and back
-                    // at the player's face whenever the controller rested ring
-                    // up, with the edge toward them (Eric: "is the axe backwards?").
-                    held = hand * matrix4x4_translation(0.0, dipY, -0.05)                       // in the fist
-                         * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
-                         * matrix4x4_rotation(radians: 20 * .pi / 180, axis: SIMD3(1, 0, 0))    // tip up
-                         * matrix4x4_rotation(radians: .pi / 2, axis: SIMD3(0, 1, 0))           // icon +X -> forward, flat faces sideways
-                         * iconDiag
-                }
                 if let sil = hud.wieldSilhouette {
                     emitHandSilhouette(held, mesh: sil, size: size, layer: layer, uv: uv, light: hud.wieldLight, tint: hud.wieldTint, into: &v, idx: &idx)
                 } else {
