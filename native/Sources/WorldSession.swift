@@ -424,6 +424,32 @@ final class WorldSession {
     /// Whether start() has run without a stop() since (main thread).
     var isRunning: Bool { started }
     private var prevDig = false, prevPlace = false
+    // Panic chord: the four face buttons (square, triangle, cross, circle), or
+    // both grips with both stick clicks, held together for 0.7 s leaves the
+    // server (the clean goodbye removes the character from the world at once)
+    // and returns to the launcher. For when you can't see: 2026-11-28 the
+    // display came up paused with the player standing among wither skeletons,
+    // and the only way out was a menu you have to look at. Neither chord is
+    // anything you do by accident, and neither needs a picture. Checked
+    // before any other input gating, so it works dead, in a panel, or with
+    // the menu open. (The face buttons still do their own thing on the way
+    // down: the hotbar steps and the inventory flicks open; the logout
+    // follows a moment later.) A short double buzz confirms it.
+    private var panicHold: Float = 0
+    private func panicChord(_ gi: GameInput.State, dt: Float) {
+        let faces = gi.hotbarPrev && gi.hotbarNext && gi.cross && gi.inventory
+        let clench = gi.gripL && gi.gripR && gi.sneakButton && gi.dismissChat
+        let held = faces || clench
+        if !held { panicHold = 0; return }
+        panicHold += dt
+        guard panicHold >= 0.7 && panicHold - dt < 0.7 else { return }   // once, when the hold crosses the mark
+        print("[panic] chord held: leaving the server \(Self.clockTime())"); fflush(stdout)
+        sessionNote("panic chord: left the server")
+        input.rumble(intensity: 1.0, sharpness: 0.6, duration: 0.15)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.input.rumble(intensity: 1.0, sharpness: 0.6, duration: 0.15) }
+        DispatchQueue.main.async { [weak self] in self?.appModel?.requestExit(.toMenu) }
+    }
+
     // Drop chord: right trigger + right grip together = desktop Q.
     private var dropChordLatched = false        // chord fired; both buttons ignored until both release
     private var chordWait: Float = 0            // a lone press waits this long for its partner
@@ -2820,6 +2846,7 @@ final class WorldSession {
         player.setVignette(vig)
         input.textEntry = keyboardOpen
         var gi = input.poll()
+        panicChord(gi, dt: dt)
         #if targetEnvironment(simulator)
         SimControl.shared.drain(answer: { simAnswer($0) }, sendChat: { client.sendChat($0) })
         // -vrdev.flyTest 1: free_move parity. Grant fly, double-tap
