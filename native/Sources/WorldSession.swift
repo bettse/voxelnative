@@ -1362,6 +1362,7 @@ final class WorldSession {
                 // can be read for a place or an action without replaying the log.
                 let f = self.player.snapshot().feet
                 print("[session] server crashed while we stood at (\(Int(f.x.rounded())), \(Int(f.y.rounded())), \(Int(f.z.rounded()))) \(Self.clockTime())"); fflush(stdout)
+                self.goEasyOnServer()
             }
             let crashLoop = code == 12 && !self.crashRetryAllowed()
             if crashLoop { reason += " It crashed every time you joined here; something at this spot breaks the server." }
@@ -1394,9 +1395,40 @@ final class WorldSession {
         // postEntities on that queue, so writing it from the main-thread slider
         // callback would race (client.wantedRange already hops for the same reason).
         queue.async { [weak self] in
-            self?.mobRenderDist = min(96, Float(blocks * 16))
-            self?.client.wantedRange = blocks
-            print("[view] distance \(blocks) blocks (live)"); fflush(stdout)
+            guard let self else { return }
+            self.mobRenderDist = min(96, Float(blocks * 16))
+            self.client.wantedRange = self.serverIsFragile ? min(blocks, Self.fragileRange) : blocks
+            print("[view] distance \(blocks) blocks (live)\(self.serverIsFragile ? ", capped at \(Self.fragileRange) while the server is fragile" : "")"); fflush(stdout)
+        }
+    }
+
+    // Eric's server falls over with an internal error every few minutes in the
+    // Nether, in wide open views and in places he hasn't been: all generation
+    // load, and the only lever this side of the wire is how much of it we ask
+    // for. After a crash, ask for 6 blocks instead of the slider's 11 for a
+    // quarter of an hour: fewer fresh chunks a minute, fewer rolls of whatever
+    // dies in mapgen. Session-queue state.
+    private var fragileUntil: Double = 0
+    private static let fragileRange = 6, fragileFor: Double = 900
+    private var serverIsFragile: Bool { AppClock.seconds < fragileUntil }
+    private func goEasyOnServer() {
+        let first = !serverIsFragile
+        fragileUntil = AppClock.seconds + Self.fragileFor
+        if client.wantedRange > Self.fragileRange {
+            client.wantedRange = Self.fragileRange
+            print("[view] server crashed: view distance capped at \(Self.fragileRange) blocks for \(Int(Self.fragileFor / 60)) min"); fflush(stdout)
+        }
+        if first {
+            noticeText = "Server crashed. View distance lowered to \(Self.fragileRange) for 15 min to go easier on it."
+            noticeExpiry = AppClock.seconds + 10
+        }
+        queue.asyncAfter(deadline: .now() + Self.fragileFor + 1) { [weak self] in
+            guard let self, !self.serverIsFragile else { return }
+            let want = ViewSettings.shared.blocks
+            if self.client.wantedRange < want {
+                self.client.wantedRange = want
+                print("[view] fragile period over: view distance back to \(want) blocks"); fflush(stdout)
+            }
         }
     }
 
