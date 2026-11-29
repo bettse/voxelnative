@@ -316,7 +316,10 @@ function glyphSVG(kind, size) {
 const OVERWORLD_KINDS = ["village", "pillager_outpost", "desert_temple", "jungle_temple", "witch_hut", "igloo", "woodland_cabin", "ruined_portal_overworld", "shipwreck", "ocean_temple", "cold_ocean_ruins", "desert_well", "stronghold"];
 const NETHER_KINDS = ["nether_bridge", "nether_bulwark", "nether_outpost", "ruined_portal_nether"];
 const META_DEFAULT = /*__META__*/;
-const SAMPLE_SEED = "11002241683599094559";   // the dev world used to check the port
+// The seed the page opens on when the browser kept nothing (the artifact host
+// on a phone partitions local storage, so the field kept coming back reset):
+// Eric's server. The dev world the port was checked against is 11002241683599094559.
+const SAMPLE_SEED = "7869100364537964025";
 const PALETTE = [
   ["deep_ocean",[24,52,120]],["ocean",[40,80,160]],["river",[70,120,200]],["beach",[220,205,150]],["shore",[215,200,150]],
   ["mushroom",[150,110,160]],["desert",[225,205,130]],["mesa",[200,110,60]],["savanna",[180,175,90]],["bamboo",[90,170,60]],
