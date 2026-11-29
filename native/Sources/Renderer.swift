@@ -3268,9 +3268,12 @@ actor Renderer {
                 print("[layer] paused \(Date())"); fflush(stdout)
                 Task { @MainActor in
                     appModel.immersiveSpaceState = .inTransition
+                    appModel.layerPaused(true)
                 }
                 layerRenderer.waitUntilRunning()
-                print("[layer] running again \(Date())"); fflush(stdout)
+                let running = layerRenderer.state == .running
+                print("[layer] \(running ? "running again" : "gone while paused") \(Date())"); fflush(stdout)
+                Task { @MainActor in appModel.layerPaused(false, running: running) }
                 continue
             } else {
                 // Mark the space open once per run of frames, not with a

@@ -136,7 +136,44 @@ final class AppModel {
     @ObservationIgnored private var lossCountdownShown = false
 
     func startSession() { session.appModel = self; session.start() }
-    func stopSession() { session.stop() }
+    func stopSession() {
+        pauseLogout?.cancel(); pauseLogout = nil; leftForPause = false
+        session.stop()
+    }
+
+    /// A paused layer with the world up means the player can't see: the
+    /// headset came off, or Control Center or Siri is up. Mobs don't pause.
+    /// After three seconds leave the server (the clean goodbye removes the
+    /// character from the world at once) and rejoin when the picture is back.
+    /// (2026-11-28: a player who couldn't see got hit, knocked off a bridge
+    /// and saved mid-air over lava.)
+    @ObservationIgnored private var pauseLogout: DispatchWorkItem?
+    @ObservationIgnored private var leftForPause = false
+    func layerPaused(_ paused: Bool, running: Bool = false) {
+        if paused {
+            guard pauseLogout == nil, session.isRunning else { return }
+            let w = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pauseLogout = nil
+                guard self.session.isRunning else { return }
+                print("[layer] paused 3 s with the world up: leaving the server until the picture is back"); fflush(stdout)
+                sessionNote("left the server: display paused 3 s")
+                self.leftForPause = true
+                self.session.stop()
+            }
+            pauseLogout = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+        } else {
+            pauseLogout?.cancel(); pauseLogout = nil
+            if leftForPause {
+                leftForPause = false
+                if running {
+                    print("[layer] running again: rejoining the server"); fflush(stdout)
+                    session.start()
+                }
+            }
+        }
+    }
 
     /// Disconnect cleanly when the app itself leaves (so the server frees our
     /// name immediately and a relaunch reconnects at once), and reconnect when
