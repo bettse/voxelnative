@@ -356,11 +356,14 @@ actor Renderer {
     private let accessoryLock = NSLock()
     private nonisolated(unsafe) var accessoryXforms: [String: simd_float4x4] = [:]
     // Same keys: origin-from-grip for a controller that labels its grip (the
-    // PSVR2 Sense does). ARKit's predefined locations follow the OpenXR spec,
-    // so the grip pose has -Z along the handle toward the thumb, -Y toward
-    // the knuckles and +X out through the back of the hand: the frame a tool
-    // gripped in the fist lives in. The anchor itself is aim-like (-Z out
-    // the ring; the panel ray uses it), which is the wrong axis for a handle.
+    // PSVR2 Sense does). Measured on the Sense (2026-11-28 log, grip relative
+    // to anchor): +X is the anchor's +X, +Y is tilted 35 degrees back from
+    // the anchor's up, -Z is 35 degrees up from the anchor's forward. The
+    // anchor's -Z is the aim (the panel ray uses it), so the only axis that
+    // can be the handle is grip +Y: up the handle toward its top, leaning
+    // back the way the Sense's handle does when the ring points forward.
+    // -Z is forward out of the knuckles, +X out the back of the right hand.
+    // (Not OpenXR's grip, which puts the handle on -Z.)
     private nonisolated(unsafe) var accessoryGripXforms: [String: simd_float4x4] = [:]
     private nonisolated(unsafe) var gripLogged: Set<String> = []
     // Key -> when its tracking dropped; the stale pose above stays for accessoryGrace.
@@ -695,12 +698,12 @@ actor Renderer {
             accessoryXforms["simRight"] = hand(0.16)
         }
         // A grip for the fake right controller, so the gripped-tool pose can
-        // be previewed here: the handle tilted 40 degrees back from vertical,
-        // thumb up, like a Sense held pointing forward (OpenXR grip axes).
+        // be previewed here: the Sense's measured grip relative to its anchor
+        // (handle +Y leaning 35 degrees back, see accessoryGripXforms).
         var g = matrix_identity_float4x4
-        g.columns.1 = SIMD4<Float>(0, -0.64, 0.77, 0)
-        g.columns.2 = SIMD4<Float>(0, -0.77, -0.64, 0)
-        g.columns.3 = SIMD4<Float>(0, -0.03, 0.02, 1)
+        g.columns.1 = SIMD4<Float>(0, 0.82, 0.57, 0)
+        g.columns.2 = SIMD4<Float>(0, -0.57, 0.82, 0)
+        g.columns.3 = SIMD4<Float>(-0.02, -0.02, 0, 1)
         accessoryGripXforms["simRight"] = accessoryXforms["simRight"]! * g
         accessoryLock.unlock()
     }
@@ -1253,21 +1256,26 @@ actor Renderer {
                 // handle bottom-left, tip top-right) in the fist, the flat of
                 // the blade against the palm like a real sword.
                 let size = 0.16 * hud.wieldScale
-                // Icon -> grip axes: diagonal (handle to tip) along -Z, blade
-                // edge (icon -Y) along -Y, flat faces +-X.
-                let iconToGrip = matrix4x4_rotation(radians: .pi / 2, axis: SIMD3(0, 1, 0))     // icon +X -> -Z
-                               * matrix4x4_rotation(radians: -.pi / 4, axis: SIMD3(0, 0, 1))    // diagonal -> icon +X
-                               * matrix4x4_translation(0.35 * size, 0.35 * size, 0)              // handle corner to the origin
+                // Diagonal (handle to tip) -> icon +X, handle corner at the origin.
+                let iconDiag = matrix4x4_rotation(radians: -.pi / 4, axis: SIMD3(0, 0, 1))
+                             * matrix4x4_translation(0.35 * size, 0.35 * size, 0)
                 let held: simd_float4x4
                 if let grip = gripPose(left: false) {
-                    // The controller labels its grip (PSVR2 Sense): OpenXR grip
-                    // pose, -Z along the handle toward the thumb, -Y toward the
-                    // knuckles, +X out the back of the hand. The tool runs up
-                    // the handle, head on the thumb side, edge toward the
-                    // knuckles. The handle corner sits a little below the palm.
+                    // The controller labels its grip (PSVR2 Sense, see
+                    // accessoryGripXforms): +Y up the handle, -Z forward out of
+                    // the knuckles, +X out the back of the hand. The tool runs
+                    // up the handle, head above the fist, edge toward the
+                    // knuckles, flat against the palm: icon +X -> +Y, icon -Y
+                    // (the edge) -> -Z, icon +Z (the flat) -> +X, a cyclic
+                    // swap of the axes. The handle corner sits 4 cm below the
+                    // palm, so the handle end pokes out of the bottom of the fist.
+                    var cyc = matrix_identity_float4x4
+                    cyc.columns.0 = SIMD4<Float>(0, 1, 0, 0)
+                    cyc.columns.1 = SIMD4<Float>(0, 0, 1, 0)
+                    cyc.columns.2 = SIMD4<Float>(1, 0, 0, 0)
                     held = grip * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
-                         * matrix4x4_translation(0.0, dipY, 0.04)
-                         * iconToGrip
+                         * matrix4x4_translation(0.0, -0.04 + dipY, 0.0)
+                         * cyc * iconDiag
                 } else {
                     // No grip label (bare hands, other controllers): the old
                     // pose, run forward along the aim axis and tipped up 20
@@ -1277,7 +1285,8 @@ actor Renderer {
                     held = hand * matrix4x4_translation(0.0, dipY, -0.05)                       // in the fist
                          * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
                          * matrix4x4_rotation(radians: 20 * .pi / 180, axis: SIMD3(1, 0, 0))    // tip up
-                         * iconToGrip
+                         * matrix4x4_rotation(radians: .pi / 2, axis: SIMD3(0, 1, 0))           // icon +X -> forward, flat faces sideways
+                         * iconDiag
                 }
                 if let sil = hud.wieldSilhouette {
                     emitHandSilhouette(held, mesh: sil, size: size, layer: layer, uv: uv, light: hud.wieldLight, tint: hud.wieldTint, into: &v, idx: &idx)
