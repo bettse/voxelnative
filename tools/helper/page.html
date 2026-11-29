@@ -1,5 +1,6 @@
+<meta charset="utf-8">
 <title>VoxeLibre Helper</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Layout: one working screen. A thin control bar on top, the map fills the
@@ -18,14 +19,17 @@
 :root[data-theme="dark"] {
   --bg: #171c1f; --panel: #20272b; --ink: #e8e4d8; --muted: #9aa6aa; --line: #343d42;
   --accent: #e0714f; --accent-ink: #171c1f; --grid: rgba(232,228,216,0.08); color-scheme: dark }
-html, body { height: 100%; }
+html, body { height: 100%; height: 100dvh; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 var(--font); display: flex; flex-direction: column; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .bar h1 { font-size: 15px; font-weight: 600; margin: 0 6px 0 0; letter-spacing: 0.01em; }
 .field { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .field label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 input[type=text] { font: 13px var(--mono); padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); min-width: 0; min-height: 32px; box-sizing: border-box; }
-#seed { width: 21ch; } #goto { width: 11ch; } #mark { width: 11ch; }
+#seed { width: 21ch; }
+input[type=number] { font: 13px var(--mono); padding: 5px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); width: 7ch; min-height: 32px; box-sizing: border-box; -moz-appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.field.pair input + input { margin-left: 4px; }
 button { font: 500 13px var(--font); padding: 6px 12px; min-height: 32px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--ink); cursor: pointer; touch-action: manipulation; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -37,9 +41,25 @@ main { position: relative; flex: 1; min-height: 320px; display: flex; min-width:
 #map { flex: 1; min-width: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: grab; background: var(--bg);
   background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 32px 32px; }
 #map:active { cursor: grabbing; }
-.readout { position: absolute; left: 12px; bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px;
-  font: 12px/1.5 var(--mono); pointer-events: none; min-width: 20ch; font-variant-numeric: tabular-nums; }
+.readout { position: absolute; left: 12px; bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px;
+  font: 12px/1.5 var(--mono); pointer-events: none; min-width: 20ch; max-width: calc(100% - 24px); font-variant-numeric: tabular-nums; z-index: 2; }
 .readout b { font-weight: 500; color: var(--muted); }
+.readout.pinned { pointer-events: auto; }
+.readout .lm { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-family: var(--font); }
+.readout .lm svg { flex: none; }
+.readout .acts { display: flex; gap: 6px; margin-top: 6px; }
+.readout .acts button { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+.readout .muted { color: var(--muted); }
+.readout .lm b { color: var(--ink); }
+/* Floating map controls for touch: zoom in/out and the realm switch, in thumb reach. */
+.fab { position: absolute; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); display: none; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 2; }
+.fab button { width: 44px; height: 44px; padding: 0; border-radius: 22px; font: 500 22px/1 var(--font); box-shadow: 0 1px 4px rgba(0,0,0,0.25); }
+.fab button.realm { width: auto; padding: 0 14px; font-size: 13px; }
+/* Tile progress: a strip along the top of the map. */
+.progress { position: absolute; left: 0; top: 0; height: 3px; width: 0; background: var(--accent); pointer-events: none; transition: width 150ms; z-index: 2; }
+/* Landmark legend: the same discs and glyphs the map draws. */
+.legend.lm { grid-template-columns: 22px 1fr; gap: 4px 8px; }
+.legend.lm svg { display: block; }
 details#side { width: 230px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 12px 14px; font-size: 12px; }
 details#side > summary { display: none; }
 details#side h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
@@ -49,22 +69,36 @@ details#side h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.
 details summary { cursor: pointer; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 textarea { width: 100%; box-sizing: border-box; height: 160px; font: 11px var(--mono); margin-top: 8px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; }
 details#side p { color: var(--muted); margin: 10px 0 0; line-height: 1.45; }
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 1024px) {
   main { flex-direction: column; }
-  /* The side panel folds to one line under the map; open it for the legend and settings. */
-  details#side { width: auto; border-left: 0; border-top: 1px solid var(--line); max-height: 45%; padding: 0 14px; }
-  details#side > summary { display: block; padding: 10px 0; cursor: pointer; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-  details#side:not([open]) { overflow: hidden; }
-  details#side > *:not(summary) { margin-bottom: 12px; }
-  #map { min-height: 55vh; }
-  .status { margin-left: 0; width: 100%; }
-  .bar h1 { width: 100%; margin: 0; }
+  /* The side panel folds to one row under the map; opening it slides a sheet
+     up over the map's bottom half instead of growing the page. */
+  details#side { width: auto; border-left: 0; border-top: 1px solid var(--line); padding: 0 14px; overflow: visible; }
+  details#side > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  details#side .sheet { position: absolute; left: 0; right: 0; bottom: 45px; max-height: 50dvh; overflow: auto; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 14px 14px; z-index: 3; }
+  .legend:not(.lm) { grid-template-columns: 14px 1fr 14px 1fr; }
+  .status { display: none; }
+  .bar h1 { display: none; }
   #seed { flex: 1; width: auto; }
   /* iOS zooms the page when a focused field's text is under 16 px */
-  input[type=text] { font-size: 16px; }
-  .readout { font-size: 11px; max-width: calc(100% - 24px); }
+  input[type=text], input[type=number], select { font-size: 16px; }
+  input[type=number] { width: 8ch; }
+  button, summary { min-height: 44px; font-size: 15px; }
+  .tabs button { min-height: 40px; }
+  /* above the legend's 45 px summary row, which sits in flow under the map */
+  .readout { font-size: 13px; bottom: calc(57px + env(safe-area-inset-bottom)); }
+  .fab { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  .readout .acts button { min-height: 40px; font-size: 14px; }
+  .mapOnly .zoom { display: none; }
+  .fab { display: flex; }
+  .fab button { font-size: 24px; }
 }
-@media (hover: none) { .readout::after { content: "tap the map to read a spot"; display: block; color: var(--muted); font-size: 10px; } .readout.pinned::after { content: ""; display: none; } }
+/* A phone on its side: one scrolling row of controls, the map gets the rest. */
+@media (max-height: 500px) {
+  .bar { flex-wrap: nowrap; overflow-x: auto; }
+  .bar h1 { display: none; }
+  .bar > * { flex: none; }
+}
 body { overscroll-behavior: none; }
 /* Tabs: the seed map and the guides share the bar; only the map's controls hide. */
 .tabs { display: flex; gap: 2px; margin-right: 6px; }
@@ -141,10 +175,10 @@ main[hidden] { display: none !important; }
   <div class="mapOnly bar-rest">
   <div class="field"><label for="seed">Seed</label><input type="text" id="seed" inputmode="numeric" autocomplete="off"></div>
   <button class="primary" id="go">Generate</button>
-  <div class="field"><label for="goto">Go to</label><input type="text" id="goto" placeholder="x, z" inputmode="numeric" enterkeyhint="go" autocomplete="off"></div>
-  <div class="field"><label for="mark">Mark</label><input type="text" id="mark" placeholder="x, z" inputmode="numeric" enterkeyhint="done" autocomplete="off"></div>
+  <div class="field pair"><label for="gotoX">Go to</label><input type="number" id="gotoX" placeholder="x" step="1" autocomplete="off"><input type="number" id="gotoZ" placeholder="z" step="1" enterkeyhint="go" autocomplete="off"></div>
+  <div class="field pair"><label for="markX">Mark</label><input type="number" id="markX" placeholder="x" step="1" autocomplete="off"><input type="number" id="markZ" placeholder="z" step="1" enterkeyhint="done" autocomplete="off"></div>
   <div class="zoom" role="group" aria-label="Zoom">
-    <button data-z="0.5">½×</button><button data-z="1">1×</button><button data-z="2" aria-pressed="true">2×</button><button data-z="4">4×</button><button data-z="8">8×</button>
+    <button data-z="0.25">¼×</button><button data-z="0.5">½×</button><button data-z="1">1×</button><button data-z="2" aria-pressed="true">2×</button><button data-z="4">4×</button><button data-z="8">8×</button>
   </div>
   <div class="zoom" role="group" aria-label="Realm">
     <button data-realm="overworld" aria-pressed="true">Overworld</button><button data-realm="nether">Nether</button>
@@ -154,8 +188,13 @@ main[hidden] { display: none !important; }
 </div>
 <main id="mapMain">
   <canvas id="map" aria-label="World map"></canvas>
+  <div class="progress" id="progress"></div>
   <div class="readout" id="readout"><b>x</b> — <b>z</b> —<br>hover the map</div>
+  <div class="fab" id="fab"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button class="realm" id="realmBtn">Nether</button></div>
   <details open id="side"><summary>Legend and settings</summary>
+    <div class="sheet">
+    <h2>Landmarks</h2>
+    <div class="legend lm" id="lmLegend"></div>
     <h2>Biomes in view</h2>
     <div class="legend" id="legend"></div>
     <details>
@@ -167,8 +206,9 @@ main[hidden] { display: none !important; }
         This seed is 2<sup>63</sup> or more, and the stronghold rings then depend on how the server's CPU converts it to an integer. Pick the one the server runs on; the other choice is a different set of rings. Seeds below 2<sup>63</sup> convert the same way everywhere.</p>
     </details>
     <p>Terrain and biomes follow Luanti's generator (mapgen v7 and the biome picker) bit for bit, and landmarks follow the engine's decoration placer and VoxeLibre's placement rules; both checked against a headless render of the same seed. A village marked with ? is a chunk where the game attempts one; whether it is built depends on terrain checks the map approximates. Caves that open at the surface are not carved.</p>
-    <p>North (+z) is up and east (+x) is right, as on the game's minimap. Overworld sea level is y = 1. Hover or tap for height and biome; drag to pan, scroll or pinch to zoom, double-tap to zoom in.</p>
+    <p>North (+z) is up and east (+x) is right, as on the game's minimap. Overworld sea level is y = 1. Tap (or hover) for height, biome and the nearest landmark; drag to pan, pinch or scroll to zoom, double-tap to zoom in, two-finger tap to zoom out.</p>
     <p>The Nether view shows what you would see from above its roof: the lava sea where it is open to the air, otherwise the lowest floor above the lava (brighter the higher it sits), and dark where the rock is solid. Biomes and the cave shapes follow the engine's noise; nether outposts, bulwarks, bridges and ruined portals follow the game's placement rules on those floors. A portal links overworld x,z to nether x,z divided by 8; switching realms moves the view accordingly.</p>
+    </div>
   </details>
 </main>
 <main id="guideMain" hidden>
@@ -237,6 +277,44 @@ const KIND = {   // landmark kinds: label and marker colour
   ruined_portal_nether: ["Ruined portal", "#c58cff"],
 };
 const kindInfo = k => KIND[k] || [k.replace(/_/g, " "), "#dddddd"];
+// Marker glyphs: 16x16 paths drawn white inside a coloured disc with a dark
+// ring, so the shape reads on any biome (the thematic colours alone put a
+// sand temple on sand and a snow igloo on snow). The legend draws the same.
+const GLYPH = {
+  village: "M2 7 L8 2 L14 7 V14 H10 V10 H6 V14 H2 Z",
+  pillager_outpost: "M5 14 V4 H10 V14 Z M10 2 H15 L13 4 L15 6 H10 Z",
+  nether_outpost: "M5 14 V4 H10 V14 Z M10 2 H15 L13 4 L15 6 H10 Z",
+  desert_temple: "M1 14 L8 2 L15 14 Z",
+  jungle_temple: "M2 14 V10 H4 V6 H6 V3 H10 V6 H12 V10 H14 V14 Z",
+  witch_hut: "M3 9 L8 4 L13 9 V11 H3 Z M4 11 H5.5 V14 H4 Z M10.5 11 H12 V14 H10.5 Z",
+  igloo: "M2 12 A6 6 0 0 1 14 12 V14 H2 Z",
+  woodland_cabin: "M2 14 V7 L5 4 L8 7 L11 4 L14 7 V14 Z",
+  ruined_portal_overworld: "M3 14 V7 A5 5 0 0 1 13 7 V14 H10 V7.5 A2 2 0 0 0 6 7.5 V14 Z",
+  ruined_portal_nether: "M3 14 V7 A5 5 0 0 1 13 7 V14 H10 V7.5 A2 2 0 0 0 6 7.5 V14 Z",
+  shipwreck: "M1 8 H15 L12 13 H4 Z M7.5 2 H8.5 V8 H7.5 Z",
+  ocean_temple: "M2 3 H14 V5 H2 Z M3 5 H5 V14 H3 Z M7 5 H9 V14 H7 Z M11 5 H13 V14 H11 Z",
+  cold_ocean_ruins: "M3 14 V7 H5 V14 Z M7 14 V3 H9 V14 Z M11 14 V9 H13 V14 Z",
+  warm_ocean_ruins: "M3 14 V7 H5 V14 Z M7 14 V3 H9 V14 Z M11 14 V9 H13 V14 Z",
+  desert_well: "M3 5 H13 V7 H3 Z M4 7 H12 L11 14 H5 Z",
+  stronghold: "M8 2 A3.5 3.5 0 1 1 7.99 2 Z M6.5 8.5 H9.5 L10.5 14 H5.5 Z",
+  nether_bulwark: "M2 14 V6 H4 V4 H6 V6 H10 V4 H12 V6 H14 V14 Z",
+  nether_bridge: "M1 14 V5 H15 V14 H11.5 V10 A3.5 3.5 0 0 0 4.5 10 V14 Z",
+};
+// What you hunt for draws on top when markers crowd.
+const RANK = { stronghold: 0, village: 1, pillager_outpost: 2, ocean_temple: 3, desert_temple: 4, jungle_temple: 5, woodland_cabin: 6,
+  witch_hut: 7, igloo: 8, nether_bridge: 9, nether_bulwark: 10, nether_outpost: 11, ruined_portal_overworld: 12, ruined_portal_nether: 12,
+  shipwreck: 13, cold_ocean_ruins: 14, warm_ocean_ruins: 14, desert_well: 15 };
+const rankOf = k => (k in RANK ? RANK[k] : 20);
+const coarse = window.matchMedia("(pointer: coarse)").matches;
+const MARK_R = coarse ? 11 : 7;             // marker disc radius in CSS px
+const glyphPaths = {};
+const glyphPath = k => glyphPaths[k] || (glyphPaths[k] = GLYPH[k] ? new Path2D(GLYPH[k]) : null);
+function glyphSVG(kind, size) {
+  const [, colour] = kindInfo(kind), d = GLYPH[kind] || "";
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="${colour}" stroke="rgba(0,0,0,0.75)" stroke-width="1.6"/>${d ? `<path d="${d}" fill="#fff" transform="translate(5 5) scale(0.875)"/>` : ""}</svg>`;
+}
+const OVERWORLD_KINDS = ["village", "pillager_outpost", "desert_temple", "jungle_temple", "witch_hut", "igloo", "woodland_cabin", "ruined_portal_overworld", "shipwreck", "ocean_temple", "cold_ocean_ruins", "desert_well", "stronghold"];
+const NETHER_KINDS = ["nether_bridge", "nether_bulwark", "nether_outpost", "ruined_portal_nether"];
 const META_DEFAULT = /*__META__*/;
 const SAMPLE_SEED = "11002241683599094559";   // the dev world used to check the port
 const PALETTE = [
@@ -257,7 +335,9 @@ const biomeColour = BIOMES.map(b => { const low = b.name.toLowerCase(); for (con
 const TILE = 64;                                  // samples per tile side
 // Below 1x each sample stands for a 2x2 block of nodes (its own tile set),
 // so the far view fills in four times faster.
-const stepFor = z => (z < 1 ? 2 : 1);
+const ZOOMS = [0.25, 0.5, 1, 2, 4, 8];
+const levelOf = z => 2 ** Math.round(Math.log2(z));   // the nearest fixed level (a pinch scales between them)
+const stepFor = z => { const l = levelOf(z); return l < 0.5 ? 4 : l < 1 ? 2 : 1; };
 const tileKey = (step, x0, z0, r = realm) => r[0] + step + ":" + x0 + "," + z0;
 const chunkKey = (ox, oz, r = realm) => r[0] + ox + "," + oz;
 const canvas = document.getElementById("map"), ctx = canvas.getContext("2d");
@@ -285,11 +365,11 @@ function saveView() {
 try {
   const v = JSON.parse(localStorage.getItem("seedmap.view") || "null");
   if (v && v.seed === seedIn.value.trim() && isFinite(v.cx) && isFinite(v.cz)) {
-    cx = v.cx; cz = v.cz; zoom = [0.5, 1, 2, 4, 8].includes(v.zoom) ? v.zoom : 2;
+    cx = v.cx; cz = v.cz; zoom = ZOOMS.includes(v.zoom) ? v.zoom : 2;
     if (v.realm === "nether") realm = "nether";
     if (v.markers) for (const r of ["overworld", "nether"]) if (Array.isArray(v.markers[r]) && v.markers[r].length === 2) markers[r] = v.markers[r];
     else if (Array.isArray(v.marker) && v.marker.length === 2) markers.overworld = v.marker;
-    if (markers[realm]) document.getElementById("mark").value = markers[realm].join(", ");
+    setMarkFields();
     for (const b of document.querySelectorAll(".zoom button[data-z]")) b.setAttribute("aria-pressed", String(+b.dataset.z === zoom));
     for (const b of document.querySelectorAll(".zoom button[data-realm]")) b.setAttribute("aria-pressed", String(b.dataset.realm === realm));
   }
@@ -301,7 +381,7 @@ try {
   if (q.get("realm") === "nether" || q.get("realm") === "overworld") realm = q.get("realm");
   if (isFinite(+q.get("x")) && q.get("x") !== null) cx = +q.get("x");
   if (isFinite(+q.get("z")) && q.get("z") !== null) cz = +q.get("z");
-  if ([0.5, 1, 2, 4, 8].includes(+q.get("zoom"))) zoom = +q.get("zoom");
+  if (ZOOMS.includes(+q.get("zoom"))) zoom = +q.get("zoom");
   for (const b of document.querySelectorAll(".zoom button[data-z]")) b.setAttribute("aria-pressed", String(+b.dataset.z === zoom));
   for (const b of document.querySelectorAll(".zoom button[data-realm]")) b.setAttribute("aria-pressed", String(b.dataset.realm === realm));
 }
@@ -385,13 +465,25 @@ function request() {
     cwant.push([cxx, cz, (cxx + CHUNK / 2 - cx) ** 2 + (cz + CHUNK / 2 - cz) ** 2]);
   }
   cwant.sort((a, b) => a[2] - b[2]);
-  while (!want.length && pending.size < 6 && chunkPending.size < 2 && cwant.length) {
+  while (!want.length && pending.size < 6 && chunkPending.size < 4 && cwant.length) {
     const [cxx, cz] = cwant.shift(); const id = nextId++;
     chunkPending.set(id, chunkKey(cxx, cz));
     worker.postMessage({ type: "chunk", id, realm, ox: cxx, oz: cz });
   }
-  status.textContent = pending.size ? `generating ${pending.size + want.length} tiles` : chunkPending.size ? `placing structures (${chunkPending.size + cwant.length} chunks)` : `${realm} · ${zoom}× · seed ${seedIn.value.trim()}`;
+  const left = pending.size + want.length, cleft = chunkPending.size + cwant.length;
+  if (left) batch.tiles = Math.max(batch.tiles, left); else batch.tiles = 0;
+  if (cleft) batch.chunks = Math.max(batch.chunks, cleft); else batch.chunks = 0;
+  const msg = left ? `generating ${left} tiles` : cleft ? `placing structures (${cleft} chunks)` : "";
+  status.textContent = msg || `${realm} · ${levelOf(zoom)}× · seed ${seedIn.value.trim()}`;
+  progress.style.width = left ? `${Math.round(100 * (1 - left / batch.tiles))}%` : cleft ? `${Math.round(100 * (1 - cleft / batch.chunks))}%` : "0%";
+  if (!readout.classList.contains("pinned")) idleReadout(msg);
   if (!pending.size) updateLegend();
+}
+const batch = { tiles: 0, chunks: 0 };
+const progress = document.getElementById("progress");
+const hoverless = window.matchMedia("(hover: none)").matches;
+function idleReadout(msg) {
+  readout.innerHTML = `<b>x</b> — <b>z</b> —<br><span class="muted">${msg || (hoverless ? "tap the map to read a spot" : "hover the map")}</span>`;
 }
 
 function draw() {
@@ -406,37 +498,79 @@ function draw() {
     if (px > W || py > H || px + TS * zoom < 0 || py + TS * zoom < 0) continue;
     ctx.drawImage(t.img, Math.round(px), Math.round(py), TS * zoom, TS * zoom);
   }
-  // landmarks: a dot with a label at 2x and up; strongholds from the seed
+  // landmarks: coloured discs with a white glyph, drawn low rank first so the
+  // ones you hunt for sit on top; markers within a disc of each other merge
+  // into one with a count. Labels at 2x (4x on touch) and only where they fit.
   const all = [];
   for (const [key, list] of chunks) if (key[0] === realm[0]) for (const p of list) all.push(p);
   if (realm === "overworld") for (const p of strongholdList) all.push(p);
-  ctx.font = "500 11px " + getComputedStyle(document.body).getPropertyValue("--font");
-  ctx.textBaseline = "middle";
+  all.sort((a, b) => rankOf(b.kind) - rankOf(a.kind));
+  const R = MARK_R, clusters = [];
   for (const p of all) {
     const px = (p.x + 0.5 - cx) * zoom + W / 2, py = (cz - (p.z + 0.5)) * zoom + H / 2;
-    if (px < -80 || py < -20 || px > W + 80 || py > H + 20) continue;
-    const [label, colour] = kindInfo(p.kind);
-    ctx.fillStyle = colour; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    if (zoom >= 2) {
-      const text = label + (p.note === "centre of the attempt" ? "?" : "");
-      const tw = ctx.measureText(text).width;
-      ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(px + 8, py - 8, tw + 8, 16);
-      ctx.fillStyle = "#fff"; ctx.fillText(text, px + 12, py);
+    if (px < -80 || py < -30 || px > W + 80 || py > H + 30) continue;
+    let c = null;
+    for (const q of clusters) if (Math.hypot(q.px - px, q.py - py) < 1.6 * R) { c = q; break; }
+    if (c) { c.items.push(p); if (rankOf(p.kind) < rankOf(c.top.kind)) c.top = p; }
+    else clusters.push({ px, py, top: p, items: [p] });
+  }
+  drawnClusters = clusters;
+  const fontPx = coarse ? 13 : 11;
+  ctx.font = "500 " + fontPx + "px " + getComputedStyle(document.body).getPropertyValue("--font");
+  ctx.textBaseline = "middle";
+  const placed = [];
+  const labelZoom = coarse ? 4 : 2;
+  for (const c of clusters) {
+    const p = c.top, [label, colour] = kindInfo(p.kind);
+    ctx.beginPath(); ctx.arc(c.px, c.py, R, 0, Math.PI * 2);
+    ctx.fillStyle = colour; ctx.fill();
+    ctx.lineWidth = coarse ? 2 : 1.5; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.stroke();
+    const g = glyphPath(p.kind);
+    if (g) {
+      const sc = (R * 1.35) / 16;
+      ctx.save(); ctx.translate(c.px - 8 * sc, c.py - 8 * sc); ctx.scale(sc, sc); ctx.fillStyle = "#fff"; ctx.fill(g); ctx.restore();
+    }
+    if (c.items.length > 1) {
+      // count badge, top-right of the disc
+      const bx = c.px + R * 0.75, by = c.py - R * 0.75, br = Math.max(7, fontPx * 0.6);
+      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fillStyle = "#1f2a2e"; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = "#fff"; ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.font = "600 " + Math.round(fontPx * 0.85) + "px " + getComputedStyle(document.body).getPropertyValue("--font");
+      ctx.fillText(String(c.items.length), bx, by + 0.5); ctx.textAlign = "left";
+      ctx.font = "500 " + fontPx + "px " + getComputedStyle(document.body).getPropertyValue("--font");
+    }
+    if (selected && c.items.includes(selected)) {
+      ctx.beginPath(); ctx.arc(c.px, c.py, R + 4, 0, Math.PI * 2); ctx.lineWidth = 3; ctx.strokeStyle = "#fff"; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#b5472b"; ctx.stroke();
+    }
+    if (zoom >= labelZoom) {
+      const text = label + (p.note === "centre of the attempt" ? "?" : "") + (c.items.length > 1 ? ` +${c.items.length - 1}` : "");
+      const tw = ctx.measureText(text).width, bw = tw + 8, bh = fontPx + 6;
+      const bx0 = c.px + R + 4, by0 = c.py - bh / 2;
+      if (placed.some(r => bx0 < r[0] + r[2] && bx0 + bw > r[0] && by0 < r[1] + r[3] && by0 + bh > r[1])) continue;
+      placed.push([bx0, by0, bw, bh]);
+      ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(bx0, by0, bw, bh);
+      ctx.fillStyle = "#fff"; ctx.fillText(text, bx0 + 4, c.py);
     }
   }
-  // origin cross and the marker
-  ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 1;
+  // origin cross and the marker, each stroked white under the colour so they
+  // show on red nether floors and dark forests alike
   const ox = (0 - cx) * zoom + W / 2, oz = (cz - 0) * zoom + H / 2;
-  ctx.beginPath(); ctx.moveTo(ox - 6, oz); ctx.lineTo(ox + 6, oz); ctx.moveTo(ox, oz - 6); ctx.lineTo(ox, oz + 6); ctx.stroke();
+  for (const [w, col] of [[3, "rgba(255,255,255,0.8)"], [1.2, "rgba(0,0,0,0.7)"]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = w;
+    ctx.beginPath(); ctx.moveTo(ox - 7, oz); ctx.lineTo(ox + 7, oz); ctx.moveTo(ox, oz - 7); ctx.lineTo(ox, oz + 7); ctx.stroke();
+  }
   const marker = markers[realm];
   if (marker) {
     const mx = (marker[0] + 0.5 - cx) * zoom + W / 2, mz = (cz - (marker[1] + 0.5)) * zoom + H / 2;
-    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#b5472b"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(mx, mz, 7, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(mx, mz - 11); ctx.lineTo(mx, mz + 11); ctx.moveTo(mx - 11, mz); ctx.lineTo(mx + 11, mz); ctx.stroke();
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#b5472b";
+    for (const [w, col] of [[4.5, "rgba(255,255,255,0.9)"], [2, accent]]) {
+      ctx.strokeStyle = col; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.arc(mx, mz, 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(mx, mz - 13); ctx.lineTo(mx, mz + 13); ctx.moveTo(mx - 13, mz); ctx.lineTo(mx + 13, mz); ctx.stroke();
+    }
   }
 }
+let drawnClusters = [], selected = null;
 
 function columnAt(x, z) {
   const step = stepFor(zoom), TS = TILE * step;
@@ -477,59 +611,109 @@ new ResizeObserver(resize).observe(canvas);
 // that spot; a double-tap zooms in there. Hover works on a mouse as before.
 const pointers = new Map();
 let drag = null, pinch = null, lastTap = 0, moved = false;
+// Only the village note means something to a player; the rest ("y offset
+// random", "foundation") describe how the generator placed the piece.
+function fmtNote(n) { return n === "centre of the attempt" ? "chunk where the game tries a village; it may not be built" : ""; }
 function readoutAt(clientX, clientY, pin) {
   const r = canvas.getBoundingClientRect();
-  const x = Math.floor(cx + (clientX - r.left - r.width / 2) / zoom), z = Math.floor(cz - (clientY - r.top - r.height / 2) / zoom);
+  const sx = clientX - r.left, sy = clientY - r.top;
+  const x = Math.floor(cx + (sx - r.width / 2) / zoom), z = Math.floor(cz - (sy - r.height / 2) / zoom);
   const c = columnAt(x, z);
-  let near = null, nd = (pin ? 20 : 12) / zoom;
-  for (const [key, list] of chunks) if (key[0] === realm[0]) for (const p of list) { const d = Math.hypot(p.x - x, p.z - z); if (d < nd) { nd = d; near = p; } }
-  if (realm === "overworld") for (const p of strongholdList) { const d = Math.hypot(p.x - x, p.z - z); if (d < nd) { nd = d; near = p; } }
+  // nearest drawn marker disc, by screen distance (a thumb lands within ~24 px)
+  let hit = null, hd = pin ? (coarse ? 28 : 16) : 14;
+  for (const q of drawnClusters) { const d = Math.hypot(q.px - sx, q.py - sy); if (d < hd) { hd = d; hit = q; } }
+  selected = pin && hit ? hit.top : null;
   let where;
   if (!c) where = "not generated yet";
   else if (realm === "nether") where = (c.kind === 2 ? "lava sea" : c.kind === 1 ? `floor y ${c.y}` : "solid rock") + `<br>${c.biome}<br>overworld ${x * 8}, ${z * 8}`;
   else where = c.water ? `sea floor y ${c.floor} · ${WATER_LEVEL - c.floor} deep<br>${c.biome}` : `y ${c.y}<br>${c.biome}`;
-  readout.innerHTML = `<b>x</b> ${x} <b>z</b> ${z}<br>` + where
-    + (near ? `<br><span style="color:${kindInfo(near.kind)[1]}">●</span> ${kindInfo(near.kind)[0]} at ${near.x}, ${near.z}${near.note ? " (" + near.note + ")" : ""}` : "");
+  let html = `<b>x</b> ${x} <b>z</b> ${z}<br>` + where;
+  if (hit) {
+    const items = hit.items.slice().sort((a, b) => rankOf(a.kind) - rankOf(b.kind)).slice(0, 5);
+    for (const p of items) {
+      html += `<div class="lm">${glyphSVG(p.kind, coarse ? 22 : 18)}<span>${kindInfo(p.kind)[0]}${p.note === "centre of the attempt" ? "?" : ""} <b>${p.x}, ${p.z}</b></span></div>`;
+    }
+    if (hit.items.length > items.length) html += `<div class="muted">and ${hit.items.length - items.length} more</div>`;
+    if (pin) {
+      const p = hit.top;
+      if (fmtNote(p.note || "")) html += `<div class="muted">${fmtNote(p.note)}</div>`;
+      html += `<div class="acts"><button data-act="mark" data-x="${p.x}" data-z="${p.z}">Mark here</button><button data-act="copy" data-x="${p.x}" data-z="${p.z}">Copy</button></div>`;
+    }
+  } else if (pin) {
+    html += `<div class="acts"><button data-act="mark" data-x="${x}" data-z="${z}">Mark here</button><button data-act="copy" data-x="${x}" data-z="${z}">Copy</button></div>`;
+  }
+  readout.innerHTML = html;
   readout.classList.toggle("pinned", !!pin);
+  if (pin) draw();
 }
+readout.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const x = +b.dataset.x, z = +b.dataset.z;
+  if (b.dataset.act === "mark") { markers[realm] = [x, z]; setMarkFields(); draw(); saveView(); b.textContent = "Marked"; }
+  if (b.dataset.act === "copy") {
+    const t = `${x}, ${z}`;
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => { b.textContent = "Copied"; }, () => { b.textContent = t; });
+    else b.textContent = t;
+  }
+});
 function spread() { const [a, b] = [...pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; }
+let dragReq = 0, twoTap = false;
 canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   moved = false;
-  if (pointers.size === 1) { drag = { x: e.clientX, y: e.clientY, cx, cz }; pinch = null; }
-  else if (pointers.size === 2) { const sp = spread(); pinch = { d: sp.d, zoom, mx: sp.mx, my: sp.my, cx, cz }; drag = null; }
+  if (pointers.size === 1) { drag = { x: e.clientX, y: e.clientY, cx, cz }; pinch = null; twoTap = false; }
+  else if (pointers.size === 2) {
+    const sp = spread(), r = canvas.getBoundingClientRect();
+    // the world point under the midpoint stays under it while the fingers move
+    pinch = { d: sp.d, zoom, wx: cx + (sp.mx - r.left - r.width / 2) / zoom, wz: cz - (sp.my - r.top - r.height / 2) / zoom, t: performance.now() };
+    drag = null; twoTap = true;
+  }
 });
 canvas.addEventListener("pointermove", (e) => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pinch && pointers.size >= 2) {
-    const sp = spread();
-    const want = pinch.zoom * Math.pow(2, Math.round(Math.log2(sp.d / pinch.d)));
-    cx = pinch.cx - (sp.mx - pinch.mx) / zoom; cz = pinch.cz + (sp.my - pinch.my) / zoom;
-    if (want !== zoom) { setZoom(want); pinch.d = sp.d; pinch.zoom = zoom; pinch.mx = sp.mx; pinch.my = sp.my; pinch.cx = cx; pinch.cz = cz; }
-    else draw();
-    moved = true; return;
+    const sp = spread(), r = canvas.getBoundingClientRect();
+    if (Math.abs(sp.d - pinch.d) > 6) twoTap = false;
+    zoom = Math.max(0.25, Math.min(8, pinch.zoom * sp.d / pinch.d));
+    cx = pinch.wx - (sp.mx - r.left - r.width / 2) / zoom; cz = pinch.wz + (sp.my - r.top - r.height / 2) / zoom;
+    draw(); moved = true; return;
   }
   if (drag) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) moved = true;
-    cx = drag.cx - (e.clientX - drag.x) / zoom; cz = drag.cz + (e.clientY - drag.y) / zoom; draw(); saveView(); return;
+    cx = drag.cx - (e.clientX - drag.x) / zoom; cz = drag.cz + (e.clientY - drag.y) / zoom; draw(); saveView();
+    const now = performance.now();
+    if (now - dragReq > 150) { dragReq = now; request(); }   // fill in what the drag uncovers, not only on release
+    return;
   }
   if (e.pointerType === "mouse") readoutAt(e.clientX, e.clientY, false);
 });
 function pointerEnd(e) {
-  const wasDrag = drag && pointers.size === 1 && !moved;
+  const wasTap = drag && pointers.size === 1 && !moved;
+  const endingPinch = pinch && pointers.size === 2;
   pointers.delete(e.pointerId);
+  if (endingPinch) {
+    // snap to a level, keeping the world point under the last midpoint put
+    const r = canvas.getBoundingClientRect();
+    const [p] = pointers.values();
+    const px = (p ? p.x : e.clientX) - r.left - r.width / 2, py = (p ? p.y : e.clientY) - r.top - r.height / 2;
+    const wx = cx + px / zoom, wz = cz - py / zoom;
+    let z2 = levelOf(zoom);
+    if (twoTap && performance.now() - pinch.t < 350) z2 = Math.max(0.25, levelOf(pinch.zoom) / 2);   // two-finger tap: zoom out
+    cx = wx - px / z2; cz = wz + py / z2; setZoom(z2);
+    pinch = null;
+  }
   if (pointers.size < 2) pinch = null;
   if (pointers.size === 0) {
     if (drag) { drag = null; request(); saveView(); }
-    if (wasDrag && e.type === "pointerup") {
+    if (wasTap && e.type === "pointerup") {
       const now = performance.now();
       if (now - lastTap < 320 && zoom < 8) {
         // double-tap: zoom in around the tapped spot
         const r = canvas.getBoundingClientRect();
         const px = e.clientX - r.left - r.width / 2, py = e.clientY - r.top - r.height / 2;
         const wx = cx + px / zoom, wz = cz - py / zoom;
-        const z2 = zoom * 2; cx = wx - px / z2; cz = wz + py / z2; setZoom(z2); lastTap = 0;
+        const z2 = levelOf(zoom) * 2; cx = wx - px / z2; cz = wz + py / z2; setZoom(z2); lastTap = 0;
       } else { lastTap = now; readoutAt(e.clientX, e.clientY, true); }
     }
   } else if (pointers.size === 1) {
@@ -554,24 +738,51 @@ canvas.addEventListener("wheel", (e) => {
   else if (wheelAcc >= STEP) { wheelAcc = 0; setZoom(zoom / 2); }
 }, { passive: false });
 function setZoom(z) {
-  zoom = Math.max(0.5, Math.min(8, z));
+  zoom = Math.max(0.25, Math.min(8, z));
   for (const b of document.querySelectorAll(".zoom button[data-z]")) b.setAttribute("aria-pressed", String(+b.dataset.z === zoom));
   draw(); request(); saveView();
+}
+// Zoom from a button: around the screen centre, one level at a time.
+document.getElementById("zin").addEventListener("click", () => setZoom(levelOf(zoom) * 2));
+document.getElementById("zout").addEventListener("click", () => setZoom(levelOf(zoom) / 2));
+document.getElementById("realmBtn").addEventListener("click", () => setRealm(realm === "nether" ? "overworld" : "nether"));
+function updateRealmUI() {
+  for (const b of document.querySelectorAll(".zoom button[data-realm]")) b.setAttribute("aria-pressed", String(b.dataset.realm === realm));
+  document.getElementById("realmBtn").textContent = realm === "nether" ? "Overworld" : "Nether";
+  document.getElementById("lmLegend").innerHTML = (realm === "nether" ? NETHER_KINDS : OVERWORLD_KINDS)
+    .map(k => `${glyphSVG(k, 22)}<span>${kindInfo(k)[0]}</span>`).join("");
+}
+function setMarkFields() {
+  const m = markers[realm];
+  document.getElementById("markX").value = m ? m[0] : ""; document.getElementById("markZ").value = m ? m[1] : "";
 }
 for (const b of document.querySelectorAll(".zoom button[data-z]")) b.addEventListener("click", () => setZoom(+b.dataset.z));
 // Realm: the view follows a portal (nether x,z = overworld x,z / 8).
 function setRealm(r) {
   if (r === realm) return;
   if (r === "nether") { cx /= 8; cz /= 8; } else { cx *= 8; cz *= 8; }
-  realm = r;
-  for (const b of document.querySelectorAll(".zoom button[data-realm]")) b.setAttribute("aria-pressed", String(b.dataset.realm === realm));
-  document.getElementById("mark").value = markers[realm] ? markers[realm].join(", ") : "";
+  realm = r; selected = null;
+  updateRealmUI(); setMarkFields();
   draw(); request(); saveView();
 }
+updateRealmUI();
 for (const b of document.querySelectorAll(".zoom button[data-realm]")) b.addEventListener("click", () => setRealm(b.dataset.realm));
-function parseXZ(s) { const m = s.match(/(-?\d+)\s*[, ]\s*(-?\d+)/); return m ? [+m[1], +m[2]] : null; }
-document.getElementById("goto").addEventListener("change", (e) => { const p = parseXZ(e.target.value); if (p) { cx = p[0]; cz = p[1]; draw(); request(); saveView(); } });
-document.getElementById("mark").addEventListener("change", (e) => { const m = parseXZ(e.target.value); markers[realm] = m; if (m) { cx = m[0]; cz = m[1]; } draw(); request(); saveView(); });
+// Two number fields each (the iOS numeric keypad has no minus or comma). A
+// pasted "x y z" or "x, z" in the x field spreads over both.
+function pairOf(idX, idZ) {
+  const ex = document.getElementById(idX), ez = document.getElementById(idZ);
+  const nums = (ex.value + " " + ez.value).match(/-?\d+(?:\.\d+)?/g) || [];
+  if (nums.length >= 3 && ez.value === "") { ex.value = Math.round(+nums[0]); ez.value = Math.round(+nums[2]); }
+  else if (nums.length === 2 && ez.value === "") { ex.value = Math.round(+nums[0]); ez.value = Math.round(+nums[1]); }
+  const x = parseFloat(ex.value), z = parseFloat(ez.value);
+  return isFinite(x) && isFinite(z) ? [Math.round(x), Math.round(z)] : null;
+}
+for (const id of ["gotoX", "gotoZ"]) document.getElementById(id).addEventListener("change", () => { const p = pairOf("gotoX", "gotoZ"); if (p) { cx = p[0]; cz = p[1]; draw(); request(); saveView(); } });
+for (const id of ["markX", "markZ"]) document.getElementById(id).addEventListener("change", () => {
+  const m = pairOf("markX", "markZ"); markers[realm] = m;
+  if (m) { cx = m[0]; cz = m[1]; } draw(); request(); saveView();
+});
+for (const id of ["gotoX", "gotoZ", "markX", "markZ"]) document.getElementById(id).addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
 function bigSeed() { const d = Number(seedIn.value.trim().replace(/[^0-9-]/g, "") || "0"); return Math.abs(d) >= 2 ** 63; }
 function updateCpuRow() { document.getElementById("cpuRow").hidden = !bigSeed(); }
 seedIn.addEventListener("input", updateCpuRow);
@@ -600,7 +811,8 @@ function generate() {
 }
 document.getElementById("go").addEventListener("click", generate);
 seedIn.addEventListener("keydown", (e) => { if (e.key === "Enter") generate(); });
-if (window.matchMedia("(max-width: 720px)").matches) document.getElementById("side").open = false;
+if (window.matchMedia("(max-width: 720px), (pointer: coarse)").matches) document.getElementById("side").open = false;
+idleReadout("");
 generate();
 </script>
 
