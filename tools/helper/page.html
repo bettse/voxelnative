@@ -229,7 +229,7 @@ self.onmessage = function (e) {
     self.biomeIndex = new Map(m.biomes.map((b, i) => [b.name, i]));
     self.structs = makeStructures(self.gen, m.decos, m.structs, m.groups);
     self.nether = makeNether(self.gen, m.decos, m.structs, m.groups);
-    postMessage({ type: "ready", strongholds: self.structs.strongholds(m.cpu) });
+    postMessage({ type: "ready", strongholds: m.strongholds ? self.structs.strongholds(m.cpu) : null });
     return;
   }
   if (m.type === "chunk") {
@@ -238,6 +238,7 @@ self.onmessage = function (e) {
     return;
   }
   if (m.type === "ntile") {
+    const t0 = performance.now();
     const n = m.n, step = m.step || 1, h = new Int16Array(n * n), k = new Uint8Array(n * n), b = new Uint16Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = m.x0 + i * step, z = m.z0 + j * step, q = j * n + i;
@@ -245,10 +246,11 @@ self.onmessage = function (e) {
       h[q] = c.y; k[q] = c.kind;
       b[q] = c.biome ? self.biomeIndex.get(c.biome.name) : 65535;
     }
-    postMessage({ type: "tile", id: m.id, realm: "nether", x0: m.x0, z0: m.z0, n, step, h, k, b }, [h.buffer, k.buffer, b.buffer]);
+    postMessage({ type: "tile", id: m.id, realm: "nether", x0: m.x0, z0: m.z0, n, step, h, k, b, ms: Math.round(performance.now() - t0) }, [h.buffer, k.buffer, b.buffer]);
     return;
   }
   if (m.type === "tile") {
+    const t0 = performance.now();
     const n = m.n, step = m.step || 1, h = new Int16Array(n * n), w = new Uint8Array(n * n), b = new Uint16Array(n * n), f = new Int16Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = m.x0 + i * step, z = m.z0 + j * step, k = j * n + i;
@@ -257,7 +259,7 @@ self.onmessage = function (e) {
       const bb = self.gen.biomeAt(x, c.y, z);
       b[k] = bb ? self.biomeIndex.get(bb.name) : 65535;
     }
-    postMessage({ type: "tile", id: m.id, realm: "overworld", x0: m.x0, z0: m.z0, n, step, h, w, b, f }, [h.buffer, w.buffer, b.buffer, f.buffer]);
+    postMessage({ type: "tile", id: m.id, realm: "overworld", x0: m.x0, z0: m.z0, n, step, h, w, b, f, ms: Math.round(performance.now() - t0) }, [h.buffer, w.buffer, b.buffer, f.buffer]);
   }
 };
 </script>
@@ -348,7 +350,59 @@ const status = document.getElementById("status"), readout = document.getElementB
 const seedIn = document.getElementById("seed"), metaIn = document.getElementById("meta");
 let zoom = 2, cx = 0, cz = 0;                  // node coordinates at the canvas centre
 let realm = "overworld";                        // or "nether": its own tiles, chunks and marker
-let tiles = new Map(), pending = new Map(), worker = null, ready = false, nextId = 1, generation = 0;
+let tiles = new Map(), pending = new Map(), workers = [], ready = false, nextId = 1, generation = 0;
+// One worker per core (a few at most): tiles and chunks are independent, and
+// a tile is routed by the 160-node square it sits in so the neighbours that
+// share a carved nether chunk land in the same worker's chunk cache.
+const NWORKERS = Math.max(1, Math.min(navigator.hardwareConcurrency || 2, 6));
+const PER_WORKER = 2;
+const workerFor = (x, z) => workers[Math.abs(Math.floor(x / 160) * 7 + Math.floor(z / 160) * 13) % workers.length];
+const inFlight = (w) => [...pending.values()].filter(p => p.w === w).length + [...chunkPending.values()].filter(p => p.w === w).length;
+// Finished tiles and structure chunks for this seed live in IndexedDB, so a
+// return visit (or a pan back after a reload) draws without generating.
+// Everything here is best effort: a private window or a full disk just
+// means generating again.
+let db = null, cacheKey = "", genStats = { n: 0, ms: 0, hits: 0 };
+const CACHE_VERSION = "v1", CACHE_MAX = 2400, CACHE_TRIM = 400;
+function openDb() {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open("seedmap", 1);
+      r.onupgradeneeded = () => { const st = r.result.createObjectStore("items"); st.createIndex("t", "t"); };
+      r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null);
+    } catch (_) { res(null); }
+  });
+}
+function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); }
+function dbGet(key) {
+  return new Promise((res) => {
+    if (!db) return res(null);
+    try { const r = db.transaction("items").objectStore("items").get(cacheKey + key); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }
+    catch (_) { res(null); }
+  });
+}
+let dbCount = 0;
+function dbPut(key, rec) {
+  if (!db) return;
+  try {
+    rec.t = Date.now();
+    const tx = db.transaction("items", "readwrite"), st = tx.objectStore("items");
+    st.put(rec, cacheKey + key);
+    tx.onerror = () => { db = null; };
+    if (++dbCount % 50 === 1) dbTrim();
+  } catch (_) { db = null; }
+}
+function dbTrim() {
+  try {
+    const st = db.transaction("items", "readwrite").objectStore("items"), c = st.count();
+    c.onsuccess = () => {
+      if (c.result <= CACHE_MAX) return;
+      let left = c.result - CACHE_MAX + CACHE_TRIM;
+      const cur = st.index("t").openCursor();
+      cur.onsuccess = () => { const k = cur.result; if (k && left-- > 0) { k.delete(); k.continue(); } };
+    };
+  } catch (_) {}
+}
 let markers = { overworld: null, nether: null };
 let chunks = new Map(), chunkPending = new Map(), strongholdList = [];
 const CHUNK = 80, chunkOrigin = v => Math.floor((v + 32) / CHUNK) * CHUNK - 32;
@@ -451,27 +505,42 @@ function request() {
   const want = [], step = stepFor(zoom), TS = TILE * step;
   for (let tz = Math.floor(z0 / TS) * TS; tz <= z1; tz += TS) for (let tx = Math.floor(x0 / TS) * TS; tx <= x1; tx += TS) {
     const key = tileKey(step, tx, tz);
-    if (tiles.has(key) || [...pending.values()].includes(key)) continue;
+    if (tiles.has(key) || [...pending.values()].some(p => p.key === key)) continue;
     want.push([tx, tz, (tx + TS / 2 - cx) ** 2 + (tz + TS / 2 - cz) ** 2]);
   }
   want.sort((a, b) => a[2] - b[2]);
-  while (pending.size < 6 && want.length) {
-    const [tx, tz] = want.shift(); const id = nextId++;
-    pending.set(id, tileKey(step, tx, tz));
-    worker.postMessage({ type: realm === "nether" ? "ntile" : "tile", id, x0: tx, z0: tz, n: TILE, step });
+  const gen = generation;
+  for (let n = 0; n < want.length && pending.size < PER_WORKER * workers.length; n++) {
+    const [tx, tz] = want[n], w = workerFor(tx, tz), key = tileKey(step, tx, tz), r = realm;
+    if (inFlight(w) >= PER_WORKER) continue;       // its worker is busy: the next finished tile asks again
+    const id = nextId++; want.splice(n--, 1);
+    pending.set(id, { key, w });
+    const msg = { type: r === "nether" ? "ntile" : "tile", id, x0: tx, z0: tz, n: TILE, step };
+    dbGet(key).then((rec) => {
+      if (gen !== generation) return;
+      if (rec) { pending.delete(id); genStats.hits++; tiles.set(key, paintTile({ ...rec, realm: r })); draw(); request(); }
+      else w.postMessage(msg);
+    });
   }
   // structures per 80-node chunk, after the tiles in view
   const cwant = [];
   for (let cz = chunkOrigin(z0); cz <= z1; cz += CHUNK) for (let cxx = chunkOrigin(x0); cxx <= x1; cxx += CHUNK) {
     const key = chunkKey(cxx, cz);
-    if (chunks.has(key) || [...chunkPending.values()].includes(key)) continue;
+    if (chunks.has(key) || [...chunkPending.values()].some(p => p.key === key)) continue;
     cwant.push([cxx, cz, (cxx + CHUNK / 2 - cx) ** 2 + (cz + CHUNK / 2 - cz) ** 2]);
   }
   cwant.sort((a, b) => a[2] - b[2]);
-  while (!want.length && pending.size < 6 && chunkPending.size < 4 && cwant.length) {
-    const [cxx, cz] = cwant.shift(); const id = nextId++;
-    chunkPending.set(id, chunkKey(cxx, cz));
-    worker.postMessage({ type: "chunk", id, realm, ox: cxx, oz: cz });
+  for (let n = 0; !want.length && n < cwant.length && chunkPending.size < PER_WORKER * workers.length; n++) {
+    const [cxx, cz] = cwant[n], w = workerFor(cxx, cz), key = chunkKey(cxx, cz), r = realm;
+    if (inFlight(w) >= PER_WORKER) continue;
+    const id = nextId++; cwant.splice(n--, 1);
+    chunkPending.set(id, { key, w });
+    const msg = { type: "chunk", id, realm: r, ox: cxx, oz: cz };
+    dbGet(key).then((rec) => {
+      if (gen !== generation) return;
+      if (rec) { chunkPending.delete(id); chunks.set(key, rec.list); draw(); request(); }
+      else w.postMessage(msg);
+    });
   }
   const left = pending.size + want.length, cleft = chunkPending.size + cwant.length;
   if (left) batch.tiles = Math.max(batch.tiles, left); else batch.tiles = 0;
@@ -795,28 +864,48 @@ function generate() {
   saveView();
   status.textContent = "starting";
   const meta = metaWithSeed();
-  if (worker) worker.terminate();
+  for (const w of workers) w.terminate();
   tiles = new Map(); pending = new Map(); ready = false; generation++;
   const src = document.getElementById("genSrc").textContent;
-  worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  // The cache key covers the seed, the map settings and the generator itself.
+  cacheKey = CACHE_VERSION + ":" + fnv(meta) + ":" + fnv(src) + ":" + cpuSel.value + "|";
+  const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+  workers = [];
   const gen = generation;
   chunks = new Map(); chunkPending = new Map(); strongholdList = [];
-  worker.onmessage = (e) => {
+  const onmessage = (e) => {
     if (gen !== generation) return;
     const m = e.data;
-    if (m.type === "ready") { ready = true; strongholdList = m.strongholds || []; request(); return; }
-    if (m.type === "tile") { pending.delete(m.id); tiles.set(tileKey(m.step || 1, m.x0, m.z0, m.realm), paintTile(m)); draw(); request(); }
-    if (m.type === "chunk") { chunkPending.delete(m.id); chunks.set(chunkKey(m.ox, m.oz, m.realm), m.list); draw(); request(); }
+    if (m.type === "ready") { if (m.strongholds) { ready = true; strongholdList = m.strongholds; request(); } return; }
+    if (m.type === "tile") {
+      pending.delete(m.id);
+      const key = tileKey(m.step || 1, m.x0, m.z0, m.realm);
+      tiles.set(key, paintTile(m));
+      genStats.n++; genStats.ms += m.ms || 0;
+      const { id, type, ms, ...rec } = m; dbPut(key, rec);
+      draw(); request();
+    }
+    if (m.type === "chunk") {
+      chunkPending.delete(m.id);
+      const key = chunkKey(m.ox, m.oz, m.realm);
+      chunks.set(key, m.list); dbPut(key, { list: m.list });
+      draw(); request();
+    }
   };
-  worker.onerror = (e) => { status.textContent = "generator error: " + e.message; };
-  worker.postMessage({ type: "init", meta, biomes: BIOMES, decos: DECOS, structs: STRUCTS, groups: GROUPS, cpu: cpuSel.value });
+  for (let i = 0; i < NWORKERS; i++) {
+    const w = new Worker(url);
+    w.onmessage = onmessage;
+    w.onerror = (e) => { status.textContent = "generator error: " + e.message; };
+    w.postMessage({ type: "init", meta, biomes: BIOMES, decos: DECOS, structs: STRUCTS, groups: GROUPS, cpu: cpuSel.value, strongholds: i === 0 });
+    workers.push(w);
+  }
   draw();
 }
 document.getElementById("go").addEventListener("click", generate);
 seedIn.addEventListener("keydown", (e) => { if (e.key === "Enter") generate(); });
 if (window.matchMedia("(max-width: 720px), (pointer: coarse)").matches) document.getElementById("side").open = false;
 idleReadout("");
-generate();
+openDb().then((d) => { db = d; generate(); });
 </script>
 
 <script>

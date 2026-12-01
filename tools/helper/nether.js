@@ -78,7 +78,9 @@ function makeNether(gen, decorations, structs, groups) {
     const biome = new Array(CS * CS);
     for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) biome[z * CS + x] = gen.biomeAt(ox + x, NETHER.lava, oz + z);
     c = { ox, oz, carved, biome, nearCavern };
-    if (cache.size > 12) cache.clear();
+    // A zoomed-out tile spans 16 chunks; the cache must hold more than that
+    // or every such tile carves its chunks twice over.
+    if (cache.size > 24) cache.clear();
     cache.set(key, c);
     return c;
   }
