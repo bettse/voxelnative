@@ -792,66 +792,6 @@ actor Renderer {
             if r == nil, let h = a.rightHand, h.isTracked { r = h.originFromAnchorTransform }
         }
         poseLeft = l; poseRight = r
-        updateFist(anchor: r)
-    }
-
-    // The right fist from the hand skeleton, which the headset tracks even
-    // around a controller. Posing a held tool on this instead of on the
-    // controller's frame removes the guesswork about which controller axis
-    // the handle sits on (five rounds of it put the axe head at Eric's
-    // shoulder). Frame: +Y along the tube of the curled fingers from the
-    // little finger to the index finger (the handle, head end at the thumb
-    // side), -Z the way the knuckles face, origin at the tube's centre a
-    // little behind the knuckle row. Smoothed, and when the skeleton drops
-    // out behind the controller the last anchor-to-fist offset carries it.
-    private var fistRight: simd_float4x4?
-    private var anchorFromFistRight: simd_float4x4?
-    private var fistLogLast: TimeInterval = 0
-    private func updateFist(anchor r: simd_float4x4?) {
-        var fresh: simd_float4x4? = nil
-        if HandTrackingProvider.isSupported, handTracking.state == .running,
-           let h = handTracking.latestAnchors.rightHand, h.isTracked, let sk = h.handSkeleton {
-            func at(_ j: HandSkeleton.JointName) -> SIMD3<Float>? {
-                let jt = sk.joint(j); guard jt.isTracked else { return nil }
-                let m = h.originFromAnchorTransform * jt.anchorFromJointTransform
-                return SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
-            }
-            if let w = at(.wrist), let i = at(.indexFingerKnuckle), let m = at(.middleFingerKnuckle), let l = at(.littleFingerKnuckle),
-               simd_length(i - l) > 0.03 {
-                let y = simd_normalize(i - l)
-                var k = m - w; k -= y * simd_dot(k, y)
-                if simd_length(k) > 0.02 {
-                    k = simd_normalize(k)
-                    let x = simd_normalize(simd_cross(y, -k)), z = simd_cross(x, y)
-                    let row = (i + l) / 2
-                    let c = row + simd_normalize(w - row) * 0.025
-                    fresh = simd_float4x4(SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(c, 1))
-                }
-            }
-        }
-        if let f = fresh {
-            if let prev = fistRight {
-                // ease toward the new frame, then square it back up
-                let a: Float = 0.25
-                var x = SIMD3<Float>(prev.columns.0.x, prev.columns.0.y, prev.columns.0.z) * (1 - a) + SIMD3(f.columns.0.x, f.columns.0.y, f.columns.0.z) * a
-                var y = SIMD3<Float>(prev.columns.1.x, prev.columns.1.y, prev.columns.1.z) * (1 - a) + SIMD3(f.columns.1.x, f.columns.1.y, f.columns.1.z) * a
-                y = simd_normalize(y); x -= y * simd_dot(x, y); x = simd_normalize(x)
-                let z = simd_cross(x, y)
-                let c = SIMD3<Float>(prev.columns.3.x, prev.columns.3.y, prev.columns.3.z) * (1 - a) + SIMD3(f.columns.3.x, f.columns.3.y, f.columns.3.z) * a
-                fistRight = simd_float4x4(SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(c, 1))
-            } else { fistRight = f }
-            if let r { anchorFromFistRight = r.inverse * fistRight! }
-        } else if let r, let off = anchorFromFistRight {
-            fistRight = r * off
-        } else {
-            fistRight = nil
-        }
-        let now = CACurrentMediaTime()
-        if now - fistLogLast > 2, let off = anchorFromFistRight, fresh != nil {
-            fistLogLast = now
-            let f: (SIMD4<Float>) -> String = { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }
-            print("[acc] right fist relative to anchor: x=\(f(off.columns.0)) y=\(f(off.columns.1)) z=\(f(off.columns.2)) t=\(f(off.columns.3))"); fflush(stdout)
-        }
     }
     private func handPose(left: Bool) -> simd_float4x4? { left ? poseLeft : poseRight }
 
@@ -1299,23 +1239,22 @@ actor Renderer {
                 // Diagonal (handle to tip) -> icon +X, handle corner at the origin.
                 let iconDiag = matrix4x4_rotation(radians: -.pi / 4, axis: SIMD3(0, 0, 1))
                              * matrix4x4_translation(0.35 * size, 0.35 * size, 0)
-                // Gripped in the fist frame (fistRight, from the hand skeleton:
-                // +Y through the tube of the curled fingers toward the thumb
-                // side, -Z where the knuckles face, +-X the palm and its back).
-                // The tool runs up +Y, head beyond the thumb, edge toward the
-                // knuckles on -Z, flat against the palm: icon +X -> +Y, icon -Y
-                // (the edge) -> -Z, icon +Z (the flat) -> +X, a cyclic swap of
-                // the axes. The handle corner sits 5 cm below the fist centre
-                // so the handle end pokes out of the bottom of the fist.
+                // Held like a hammer the Sense's anchor reads +Y up the handle and
+                // -Z forward out of the knuckles (measured, see
+                // accessoryXforms). The tool runs up +Y, head above the fist,
+                // edge toward the knuckles on -Z, flat against the palm on
+                // +-X. With the handle's diagonal laid along icon +X the head
+                // and its edge lie on icon +Y (up-left of the handle in these
+                // icons), so: icon +X -> +Y, icon +Y (the edge) -> -Z, icon +Z
+                // (the icon's front) -> -X, the side the player's eye is on.
+                // (Sending icon -Y forward put the head at the player's
+                // shoulder.) The handle corner sits 5 cm below the anchor so
+                // the handle end pokes out of the bottom of the fist.
                 var cyc = matrix_identity_float4x4
-                cyc.columns.0 = SIMD4<Float>(0, 1, 0, 0)
-                cyc.columns.1 = SIMD4<Float>(0, 0, 1, 0)
-                cyc.columns.2 = SIMD4<Float>(1, 0, 0, 0)
-                // The fist itself when the hand skeleton is tracked (it is, around
-                // a controller), else the controller anchor, whose frame reads
-                // the same way when held like a hammer.
-                let base = fistRight ?? hand
-                let held = base * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
+                cyc.columns.0 = SIMD4<Float>(0, 1, 0, 0)    // icon +X (handle->tip) -> +Y
+                cyc.columns.1 = SIMD4<Float>(0, 0, -1, 0)   // icon +Y (the edge) -> -Z forward
+                cyc.columns.2 = SIMD4<Float>(-1, 0, 0, 0)   // icon +Z (front) -> -X, toward the eye
+                let held = hand * matrix4x4_rotation(radians: swing, axis: SIMD3(1, 0, 0))
                          * matrix4x4_translation(0.0, -0.05 + dipY, 0.0)
                          * cyc * iconDiag
                 if let sil = hud.wieldSilhouette {
