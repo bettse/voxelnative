@@ -78,8 +78,8 @@ final class MeshHandoff {
     /// packed to 20 bytes each: position as three UInt16 fixed-point
     /// block-local coordinates, uv half2, layer UInt16, shade half, then the
     /// day and night light in 1/16-bank steps (a byte each) and the tint as
-    /// RGB565. The world meshes were the biggest thing in memory (36 bytes a
-    /// vertex originally, then 24 with floats). The light needs both bytes:
+    /// RGB565. The world meshes are the biggest thing in memory, so every
+    /// byte of the vertex counts. The light needs both bytes:
     /// smooth light is a 16-bit value (WorldMesher.packSmoothLight), and
     /// clamping it to one byte read as full daylight, so caves never got dark.
     static func packWorld(_ f: [Float]) -> [UInt8] {

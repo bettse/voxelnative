@@ -752,11 +752,10 @@ actor Renderer {
         }
     }
 
-    /// Best pose for one hand: prefer the tracked controller (accessory, keyed by
-    /// chirality), else the bare-hand anchor. nil if neither is tracked.
-    // Both hand poses, resolved once per frame. handPose() is asked 4x a frame
+    // Both hand poses, resolved once per frame: prefer the tracked controller
+    // (accessory, keyed by chirality), else the bare-hand anchor; nil if neither. handPose() is asked 4x a frame
     // at 90 Hz (wield, hotbar, armor, pointer ray) and each call took the
-    // accessory lock, copied the dict and lowercased every key (perf review #7).
+    // accessory lock, copied the dict and lowercased every key.
     private var poseFrame: UInt64 = .max
     private var poseLeft: simd_float4x4?, poseRight: simd_float4x4?
     private func resolveHandPoses(frameIndex: UInt64, at time: TimeInterval?) {
@@ -795,27 +794,6 @@ actor Renderer {
     }
     private func handPose(left: Bool) -> simd_float4x4? { left ? poseLeft : poseRight }
 
-    // Calibration for the gripped-tool pose: every two seconds, the right
-    // controller's anchor axes expressed in head space (right/up/forward
-    // components) and world up in anchor space. Held like a hammer with the
-    // knuckles forward, the axis that reads "up" is the handle and the one
-    // that reads "forward" is the knuckles. (2026-11-28: +Y and -Z.)
-    private var gripCalLast: TimeInterval = 0
-    private func logGripCalibration(head: simd_float4x4) {
-        let now = CACurrentMediaTime()
-        guard now - gripCalLast > 2, let r = poseRight else { return }
-        gripCalLast = now
-        let hr = simd_normalize(SIMD3<Float>(head.columns.0.x, head.columns.0.y, head.columns.0.z))
-        let hu = simd_normalize(SIMD3<Float>(head.columns.1.x, head.columns.1.y, head.columns.1.z))
-        let hf = -simd_normalize(SIMD3<Float>(head.columns.2.x, head.columns.2.y, head.columns.2.z))
-        func inHead(_ c: SIMD4<Float>) -> String {
-            let w = SIMD3<Float>(c.x, c.y, c.z)
-            return String(format: "(r%+.2f u%+.2f f%+.2f)", simd_dot(w, hr), simd_dot(w, hu), simd_dot(w, hf))
-        }
-        let line = "[acc] right anchor axes in head space: x=\(inHead(r.columns.0)) y=\(inHead(r.columns.1)) z=\(inHead(r.columns.2))"
-            + String(format: " worldUp in anchor=(%.2f %.2f %.2f)", r.columns.0.y, r.columns.1.y, r.columns.2.y)
-        print(line); fflush(stdout)
-    }
 
     /// One-euro filter (Casiez et al.) for a 3-vector: heavy smoothing when
     /// the signal barely moves, almost none when it moves fast, so natural
@@ -1087,7 +1065,7 @@ actor Renderer {
             // (the node applies visual_scale ~0.1 in-world). Normalize by the
             // model's largest extent so any authored scale fits the block-size
             // wield, instead of assuming [-0.5,0.5] (which made the chest ~10x
-            // too big). Empty/degenerate model -> fall back to the old size.
+            // too big). Empty/degenerate model -> fall back to a fixed 0.12 scale.
             // Cached: the extent scan is the same every frame for the same
             // held model. Mesh is a value type, so key on the array's
             // storage identity (its buffer pointer + count), which only
@@ -1667,9 +1645,9 @@ actor Renderer {
         // of six separate lock acquisitions per frame.
         let rs = appModel.player.renderState()
         let s = rs.snap
-        self.worldMeshRef = s.meshRef   // for frustum culling in the draw pass (#1)
+        self.worldMeshRef = s.meshRef   // for frustum culling in the draw pass
         let eye = rs.origin   // floor under the player on device (see PlayerState.origin)
-        self.worldEye = eye   // for the front-to-back block sort (#4)
+        self.worldEye = eye   // for the front-to-back block sort
         let d = (eye - s.meshRef) * scale
         // NOTE: an earlier "lift the world by the head height" fix for the
         // too-tall camera lifted ONLY the world mesh (this modelMatrix), while
@@ -2749,7 +2727,7 @@ actor Renderer {
                     }
                 }
                 // Front-to-back so the opaque early-Z pass rejects occluded
-                // fragments sooner (perf audit #4); the distance is computed once
+                // fragments sooner; the distance is computed once
                 // per block, not once per comparison.
                 visibleBlocks.sort { $0.dist < $1.dist }
             }
@@ -3036,7 +3014,6 @@ actor Renderer {
             appModel.player.setOriginLift(appModel.player.eyeHeight)
         }
         appModel.player.setHeadXform(head)   // for head-locked overlays (Kogane menu, death text)
-        logGripCalibration(head: head)
         pointerPose = smoothedPointerPose(handPose(left: false), at: time)
         appModel.player.setRightHand(pointerPose)   // inventory pointer ray
         appModel.player.setLeftHand(handPose(left: true))   // wrist-twist hotbar

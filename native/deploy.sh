@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Build, install and launch the native visionOS spike on the paired Vision Pro.
-# Regenerates the Xcode project from project.yml (xcodegen), works around the
-# Xcode 26.6 clang-probe deadlock, and streams the device console.
-#   native/deploy.sh [--no-launch]
+# Build and install the native visionOS client on the paired Vision Pro (no
+# launch: Eric starts it from the headset). Regenerates the Xcode project from
+# project.yml (xcodegen) and works around the Xcode 26.6 clang-probe deadlock.
+#   native/deploy.sh [--force]   (--force installs even while the app is live)
 set -eu
 HERE=${0:A:h}
 cd "$HERE"
@@ -40,7 +40,7 @@ echo "building..."
 # device log says which build it came from; deploy is install-only and a live
 # app keeps running old code, which kept fooling us.
 GIT_HASH="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-# Release by default: the headset ran unoptimized Debug Swift until 2026-09-21,
+# Release by default: the headset ran unoptimized Debug Swift,
 # and the -vrdev.perfStats numbers showed Release halving the game tick
 # (entity emission 4x faster, skinning 7x). DEPLOY_CONFIG=Debug to go back.
 # Crash symbolication: the dSYM is next to the app in
@@ -95,6 +95,5 @@ echo "installing..."
 INST=$(xcrun devicectl device install app --device "$DEV" "$APP" 2>&1 || true)   # non-zero exit would end the script under set -e before the message
 echo "$INST" | grep -E 'App installed|error|Error' || true
 echo "$INST" | grep -q 'App installed' || { echo "install FAILED (headset locked or not on? unlock it and re-run)"; exit 1; }
-# Never auto-launch: the launch handshake hangs on this device connection, and
-# Eric launches from the headset himself. Install-only is the whole job now.
+# Never auto-launch: the launch handshake hangs on this device connection.
 echo "installed. Launch it from the headset when ready."

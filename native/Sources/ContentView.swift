@@ -45,10 +45,6 @@ struct ContentView: View {
     @State private var hudSpread = ViewSettings.shared.hudSpread
     @State private var oreFinder = ViewSettings.shared.oreFinder
 
-    // Testing mode: a note field for jotting bugs in-headset with the AVP
-    // keyboard; notes are appended to Documents/bug-notes.txt so they can be
-    // pulled alongside native.log/screenshots.
-
     // The app boots into this launcher window. On Connect it opens the immersive
     // world and DISMISSES this window (so its move/close chrome doesn't float in
     // the world); Kogane's "exit to menu" reopens it. Exit runs through
@@ -260,7 +256,7 @@ struct ContentView: View {
     }
 
     /// Main-menu status: controller gate + connect progress/failure. Connecting
-    /// itself happens by tapping a favorite (or Connect inside the editor sheet).
+    /// itself happens from Play (or Connect inside the editor sheet).
     private var statusRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
@@ -401,9 +397,9 @@ struct ContentView: View {
         appModel.observeLifecycle()
         // Picture first, then the world. Nothing logs in until the compositor
         // is rendering, so a layer that comes up paused can never leave the
-        // character standing blind among mobs. (2026-11-28: a launch with a
-        // paused layer logged in anyway; the player was hit, knocked off a
-        // bridge and saved mid-air over lava, and the next login fell in.)
+        // character standing blind among mobs. (A launch with a paused
+        // layer once logged in anyway; the player was hit, knocked off a bridge
+        // and saved mid-air over lava, and the next login fell in.)
         guard await openSpaceAndWaitForFrames() else { connecting = false; return }
         appModel.startSession()
         let deadline = Date().addingTimeInterval(Self.loginTimeout)
@@ -469,9 +465,8 @@ struct ContentView: View {
         appModel.connPhase = .failed("the headset's display didn't start; try Play again")
         return false
     }
-    /// Launch a favorite directly: load it into the editor (so state stays in
-    /// sync and a return to the launcher shows it) and connect in one action, so
-    /// the user doesn't have to populate the form then hit Connect.
+    /// Connect to `p`, loading it into the editor fields first so a return to
+    /// the launcher shows it.
     private func connect(to p: ServerProfile) {
         loadFields(from: p)
         connect()

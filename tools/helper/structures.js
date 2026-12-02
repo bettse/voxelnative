@@ -66,8 +66,6 @@ function makeStructures(gen, decorations, structs, groups, biomesByName) {
     }
     return set;
   };
-  // Only surface structures: a decoration with a gen_callback that is not an
-  // all-floors/ceilings one (mineshafts, geodes: underground).
   // Landmarks only: structures with a gen_callback, not terrain features
   // (fallen trees, lakes, lava pools), not ones that need air neighbours
   // (spawn_by air, which earlier plant decorations change; spawn_by water is

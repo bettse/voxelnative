@@ -39,7 +39,7 @@ final class ModelHandoff {
         // skips re-uploading identical geometry on idle frames (standing still,
         // no mobs, panel closed). The elementwise compare on the tick thread is
         // far cheaper than the per-frame GPU upload it saves, and identical bytes
-        // render identically -- no staleness risk (perf review #1/#5).
+        // render identically -- no staleness risk.
         // memcmp, not `!=`: Array's elementwise compare walked ~1 MB of floats
         // per tick on an idle scene (no mob moved, so nothing differed early).
         @inline(__always) func same<T>(_ a: [T], _ b: [T]) -> Bool {
@@ -70,7 +70,7 @@ struct ModelTexture {
 struct ModelTexPatch { let index: Int; let rgba: [UInt8] }
 
 /// Thread-safe drop-box for the mob/UI texture set. Rebuilding the whole
-/// texture2d_array on every change was the big hitch source (#perf): a chat
+/// texture2d_array on every change was the big hitch source: a chat
 /// keystroke, the HUD timer ticking each second, an XP or wield-count digit all
 /// just rewrite ONE existing layer, but the old path recopied every layer and
 /// made a fresh GPU array on the render thread. So distinguish a `full`

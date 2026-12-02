@@ -57,7 +57,7 @@ final class AppModel {
     // keyboard) are on. Mid-game, only losing ALL input drops back to the
     // launcher (after a short grace so a radio blip doesn't eject you): one
     // controller going to sleep just shows a notice, since the other still
-    // walks or digs. It used to eject on either.
+    // walks or digs.
     var leftControllerOn = false
     var rightControllerOn = false
     var keyboardOn = false   // a BLE keyboard is an alternative to the Sense pair
@@ -145,8 +145,6 @@ final class AppModel {
     /// headset came off, or Control Center or Siri is up. Mobs don't pause.
     /// After three seconds leave the server (the clean goodbye removes the
     /// character from the world at once) and rejoin when the picture is back.
-    /// (2026-11-28: a player who couldn't see got hit, knocked off a bridge
-    /// and saved mid-air over lava.)
     @ObservationIgnored private var pauseLogout: DispatchWorkItem?
     @ObservationIgnored private var leftForPause = false
     func layerPaused(_ paused: Bool, running: Bool = false) {

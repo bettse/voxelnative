@@ -590,7 +590,7 @@ fragment float4 skyFragment(SkyInOut in [[stage_in]],
     if (uniforms.skyStars.w > 0.5 && rw.y > 0.03) {
         float2 drift = float2(uniforms.skyClouds.z, uniforms.skyClouds.w) * uniforms.sunDir.w * 0.003;
         float2 cp = rw.xz / rw.y * (0.5 * uniforms.skyClouds.y) + drift;
-        // The baked fbm tiles every 8 lattice cells of the old skyFbm(cp * 1.5).
+        // cloudNoise tiles every 8 lattice cells (Renderer.cloudNoiseTexture), so scale cp by 1.5/8.
         constexpr sampler ns(filter::linear, mip_filter::linear, address::repeat);
         float n = float(cloudNoise.sample(ns, cp * (1.5 / 8.0)).r);
         float th = mix(0.75, 0.35, clamp(uniforms.skyClouds.x, 0.0, 1.0));
@@ -649,8 +649,7 @@ fragment float4 handFragment()
 
 fragment float4 deathFragment()
 {
-    // Blood-red cast over the whole view when hp hits 0, so death is obvious
-    // even without a text death screen. Reuses underwaterVertex + the same
+    // Blood-red cast over the whole view when hp hits 0. Reuses underwaterVertex + the same
     // blended fullscreen pass.
     return float4(0.55, 0.0, 0.0, 0.5);
 }

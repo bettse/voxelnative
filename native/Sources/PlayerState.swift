@@ -106,10 +106,10 @@ final class PlayerState {
 
     /// Fold base MOVEMENT + override multipliers into the effective values the
     /// physics step reads. Airborne gravity is 2x movement_gravity, matching
-    /// Luanti (this was the "floaty jump" fix). Caller holds `lock`.
+    /// Luanti. Caller holds `lock`.
     private func recomputeMovementLocked() {
         // localplayer.cpp applyControl: walk x speed_walk, crouch x speed_crouch,
-        // then everything x speed. Crouch used to ignore both multipliers.
+        // then everything x speed.
         _walk = _baseWalk * _ovSpeedWalk * _ovSpeed
         _crouch = _baseCrouch * _ovSpeedCrouch * _ovSpeed
         // Sprint speed comes from the SERVER's physics_override.speed (mcl_sprint

@@ -406,7 +406,7 @@ public final class TextureAtlas {
         }
         let full = icon("hudbars_icon_health.png")
         let empty = icon("hudbars_bgicon_health.png")
-        print("[hud] health icons decode: full=\(full != nil) empty=\(empty != nil) storeHas=\(media.has("hudbars_icon_health.png"))"); fflush(stdout)
+        if full == nil || empty == nil { print("[hud] health icons decode: full=\(full != nil) empty=\(empty != nil) storeHas=\(media.has("hudbars_icon_health.png"))"); fflush(stdout) }
         if let full {
             healthFullLayer = Int32(rawLayer("healthFull", full))
             // Half heart: left half of the full heart, right half the dim/empty
@@ -459,7 +459,7 @@ public final class TextureAtlas {
         }
         let full = icon("hbhunger_icon.png")
         let empty = icon("hbhunger_bgicon.png")
-        print("[hud] hunger icons decode: full=\(full != nil) empty=\(empty != nil) storeHas=\(media.has("hbhunger_icon.png"))"); fflush(stdout)
+        if full == nil || empty == nil { print("[hud] hunger icons decode: full=\(full != nil) empty=\(empty != nil) storeHas=\(media.has("hbhunger_icon.png"))"); fflush(stdout) }
         if let full {
             hungerFullLayer = Int32(rawLayer("hungerFull", full))
             var half = full
@@ -486,7 +486,7 @@ public final class TextureAtlas {
         }
         let full = icon("hudbars_icon_breath.png")
         let empty = icon("hudbars_bgicon_breath.png")
-        print("[hud] breath icons decode: full=\(full != nil) empty=\(empty != nil) storeHas=\(media.has("hudbars_icon_breath.png"))"); fflush(stdout)
+        if full == nil || empty == nil { print("[hud] breath icons decode: full=\(full != nil) empty=\(empty != nil) storeHas=\(media.has("hudbars_icon_breath.png"))"); fflush(stdout) }
         if let full {
             breathFullLayer = Int32(rawLayer("breathFull", full))
             var half = full

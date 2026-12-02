@@ -125,7 +125,7 @@ final class VolumeSettings {
     private func key(_ c: Channel) -> String { "vol.\(c.rawValue)" }
 
     private func get(_ c: Channel) -> Float {
-        // Absent key -> default: music off for now (Eric asked), everything else full.
+        // Absent key -> default: music off, everything else full.
         // (object(forKey:) is nil when unset, not 0.)
         guard defaults.object(forKey: key(c)) != nil else { return c == .music ? 0 : 1 }
         return max(0, min(1, defaults.float(forKey: key(c))))
@@ -401,10 +401,9 @@ final class AudioManager: NSObject {
             var channel = VolumeSettings.shared.channel(forName: spec.name, type: spec.type)
             let positional = pos != nil
             // Luanti multiplies positional gain by 3 (see the 3-node reference
-            // distance in startEngine); the clamp to 1 below is the near-field
-            // ceiling, the distance curve does the rest.
-            // Gain above 1 is carried by the source's distance boost instead
-            // (see Source.boost), so the sliders still scale it.
+            // distance in startEngine). A positional gain above 1 is capped at 1
+            // here and carried by the source's distance boost instead (see
+            // Source.boost), so the sliders still scale it.
             let base = positional && spec.gain > 1 ? 1 : spec.gain * (positional ? 3 : 1)
             var vol = VolumeSettings.shared.volume(base: base, channel: channel)
             // Many copies of one sound at once (a chicken pen: every bird clucks
@@ -615,7 +614,7 @@ final class AudioManager: NSObject {
     /// to run outside the catch. So "connect failed ... dropped" logged, then
     /// the very next detach aborted the app -- Eric's tunnel crash right after a
     /// level-up sound while mining coal. Catch the detach too so a bad sound
-    /// truly drops instead of crashing (follow-up).
+    /// truly drops instead of crashing.
     private func safeDetach(_ nodes: AVAudioNode...) {
         for n in nodes {
             if let err = VNCatchNSException({ self.engine.detach(n) }) {

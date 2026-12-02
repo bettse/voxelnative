@@ -41,11 +41,6 @@ func sessionNote(_ note: String) {
     }
 }
 
-/// Delete the in-headset screenshots (Documents/shot-*.png) when launched with
-/// `-vrdev.clearShots 1`. The pull workflow runs this right after copying them
-/// off the device so what remains on-device is only shots not yet reviewed. The
-/// flag is a transient launch argument (NSArgumentDomain), not persisted, so a
-/// normal launch never wipes pending shots.
 /// Wipe all in-headset screenshots on every launch, so the app container only
 /// ever holds shots from the current session: whatever is pulled off the device
 /// is by definition new. In-app shots only come from bug notes now (players
