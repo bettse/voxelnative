@@ -235,6 +235,7 @@ actor Renderer {
     var modelBlendIndexBuffer: MTLBuffer
     var modelBlendIndexCount: Int = 0
     var entityBlendPipelineState: MTLRenderPipelineState
+    var lensPipelineState: MTLRenderPipelineState      // the spyglass disc: samples a 2D target, not the model array
     var overlayVertexBuffer: MTLBuffer
     var overlayIndexBuffer: MTLBuffer
     var overlayIndexCount: Int = 0
@@ -465,6 +466,11 @@ actor Renderer {
                                                                    mtlVertexDescriptor: mtlVertexDescriptor,
                                                                    fragment: "entityBlendFragment", label: "EntityBlendPipeline")
         } catch { fatalError("Unable to compile entity blend pipeline: \(error)") }
+        do {
+            lensPipelineState = try Self.buildBlendedEntityPipeline(device: device, layerRenderer: layerRenderer,
+                                                                   mtlVertexDescriptor: mtlVertexDescriptor,
+                                                                   fragment: "lensFragment", label: "LensPipeline")
+        } catch { fatalError("Unable to compile lens pipeline: \(error)") }
         do {
             hudGlassPipelineState = try Self.buildBlendedEntityPipeline(device: device, layerRenderer: layerRenderer,
                                                                mtlVertexDescriptor: mtlVertexDescriptor,
@@ -2088,7 +2094,7 @@ actor Renderer {
         let u = SIMD3<Float>(cam.columns.1.x, cam.columns.1.y, cam.columns.1.z)
         let f = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
         let c = SIMD3<Float>(cam.columns.3.x, cam.columns.3.y, cam.columns.3.z) + f * Self.lensDistance
-        let R = Self.lensRadius, n = 48
+        let R = Self.lensRadius / 0.92, n = 48   // the rim sits outside the picture (lensFragment)
         func vert(_ a: Float?) {
             let (x, y): (Float, Float) = a.map { (cosf($0), sinf($0)) } ?? (0, 0)
             let p = c + r * (x * R) + u * (y * R)
@@ -2981,7 +2987,7 @@ actor Renderer {
         // Spyglass lens on top of everything (built this frame by prepareLens).
         if !lensVerts.isEmpty, let lens = zoomTargets?.color {
             renderEncoder.pushDebugGroup("Spyglass Lens")
-            renderEncoder.setRenderPipelineState(entityPipelineState)
+            renderEncoder.setRenderPipelineState(lensPipelineState)
             renderEncoder.setDepthStencilState(noDepthState)
             renderEncoder.setFragmentTexture(lens, index: TextureIndex.color.rawValue)
             lensVerts.withUnsafeBytes { raw in

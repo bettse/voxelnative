@@ -385,6 +385,23 @@ fragment float4 glassFragment(ColorInOut in [[stage_in]])
     return float4(0.03, 0.03, 0.05, 0.5 * a);
 }
 
+// The spyglass lens disc. Its picture is a plain 2D render target (the world
+// at the zoom FOV), not the model-texture array entityFragment reads: drawn
+// with that pipeline the disc showed model layer 0, whichever icon baked
+// first, instead of the view. The outer 8% is a dark rim so the glass reads
+// as a scope rather than a magnified patch floating in the world.
+fragment float4 lensFragment(ColorInOut in [[stage_in]],
+                             texture2d<half> lens [[ texture(TextureIndexColor) ]])
+{
+    constexpr sampler s(mag_filter::linear, min_filter::linear);
+    float r = length(in.uv - 0.5) * 2.0;             // 0 at the centre, 1 at the disc edge
+    if (r > 1.0) { discard_fragment(); }
+    float rim = smoothstep(0.90, 0.93, r);
+    float2 uv = (in.uv - 0.5) / 0.92 + 0.5;          // the picture fills the glass inside the rim
+    float3 c = float3(lens.sample(s, uv).rgb);
+    return float4(mix(c, float3(0.03, 0.03, 0.03), rim), 1.0);
+}
+
 // Solid opaque blocks (NDT_NORMAL cubes): no discard, so the GPU can run depth
 // tests before the fragment shader and skip occluded surfaces. Byte-for-
 // byte the same colour as fragmentShader for a fully-opaque texel.
