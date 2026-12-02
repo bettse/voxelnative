@@ -99,8 +99,7 @@ tick pose caused. All are drawn at `light: 255` (full-bright day or night).
   +0.30, dropping downward), 9 s life with a 1 s fade, dark translucent backdrop
   per line, constant glyph height so long lines wrap instead of shrinking (#157).
   Per-line height 0.028 m at 1.3 m ≈ **1.23°** — right at the legibility floor.
-- Also here: death text, the **Kogane companion** (body-anchored — offset from
-  body-forward so you turn to look at it — plus a head-locked menu panel),
+- Also here: death text, the head-locked **Kogane menu** panel,
   entity **nametags** (#118), the on-screen **keyboard**, and the **inventory
   panel**.
 

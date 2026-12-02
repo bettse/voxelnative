@@ -134,14 +134,10 @@ final class WorldSession {
     // black vertex tint) to draw the pointed-node highlight box. -1 until baked.
     private var highlightLayer: Int = -1
 
-    // --- Kogane: the shoulder companion that fronts the in-headset menu. ---
-    // A small sprite floats forward-and-left of the body (body-anchored, so you
-    // can turn your head to look at it). Looking at it + the right trigger (or a
-    // pinch on device) opens an OSD menu to leave the world. Its sprite and menu
-    // text live in the model-texture array like the death overlay.
+    // --- Kogane: the in-headset pause menu (right Options / Esc). ---
+    // A head-locked OSD panel; its text lives in the model-texture array like
+    // the death overlay.
     weak var appModel: AppModel?               // set by AppModel so the menu can leave the space
-    private var koganeLayer = -1               // the companion sprite, eyes open
-    private var koganeClosedLayer = -1         // eyes closed (shown until you look at it)
     private var koganeTitleLayer = -1          // "Menu" heading
     private var koganeTitleAspect: Float = 1
     private var koganeOptionLayers: [Int] = [] // one text layer per menu option
@@ -162,14 +158,10 @@ final class WorldSession {
         if UserDefaults.standard.bool(forKey: "vrdev.testingMode") { o.insert("Bug note", at: 1) }
         return o
     }()
-    private var koganeFocused = false          // gaze is on the companion
     private var koganeMenuOpen = false
-    private let koganeSpriteVisible = false   // hidden for now (right Options opens the menu); code kept
     private var koganeSel = 0                   // highlighted option
-    private var koganeBob: Float = 0            // idle bob phase
     private var koganeOpenCooldown: Float = 0   // brief lockout so opening can't instant-confirm
-    // Rising-edge trackers so a held trigger/stick doesn't repeat.
-    private var prevKoganeTrigger = false
+    // Rising-edge trackers so a held button/stick doesn't repeat.
     private var prevKoganeCancel = false
     private var prevKoganeNav: Float = 0
     private var prevKoganeSelect = false
@@ -969,8 +961,6 @@ final class WorldSession {
             if let pf = pendingButtonForm { d["buttonForm"] = pf.formname }
             d["bedTilt"] = r2(BedView.shared.tilt); d["frozen"] = wasFrozen
             d["placeHeld"] = client.placeHeld
-            d["dowsing"] = dowsing; d["dowsingUnlocked"] = dowsingUnlocked
-            if let t = dowseTarget { d["dowseTarget"] = [t.x, t.y, t.z] }
             return simJSON(d)
         }
     }
@@ -2889,8 +2879,6 @@ final class WorldSession {
             }
         }
         #endif
-        stepKonami(gi)
-        stepDowsing(&gi, dt: dt)
         // Button-only dialog (bed sleep form): the player is frozen by the
         // server's physics override, so the inventory button (O) submits the
         // dialog's button to get up. Handled before anything else so a sleep
@@ -3887,57 +3875,30 @@ final class WorldSession {
         }
     }
 
-    // Companion placement, body-relative: forward, left(-)/right(+), up(-)/down.
-    // Above eye level and near-centre so it's easy to see and to gaze at.
-    // Centred (no left/right offset), high overhead at ~65 deg elevation (25 deg
-    // off straight-up), so you tilt up to look at it but not straight overhead.
-    // Metric offset from the head at ~0.7m: fwd = 0.7*cos65, up = 0.7*sin65.
-    private static let koganeFwd: Float = 0.30
-    private static let koganeSide: Float = 0.0
-    private static let koganeUp: Float = 0.63
-    private static let koganeFocusCos: Float = 0.94   // ~20-degree gaze cone
 
-    /// Focus + menu state for the Kogane companion, run before movement so the
-    /// menu can freeze the world and looking at the companion can steal the
-    /// trigger. Mutates `gi`: clears it entirely while the menu is open.
-    /// Returns true while the menu is open (the caller pauses the game then).
+    /// Menu state for the Kogane pause menu, run before movement so the menu
+    /// can freeze the world. Mutates `gi`: clears it entirely while the menu is
+    /// open. Returns true while the menu is open (the caller pauses the game then).
     @discardableResult
     private func updateKogane(_ gi: inout GameInput.State, dt: Float) -> Bool {
-        koganeBob += dt
         chatClock += Double(dt)
         if koganeOpenCooldown > 0 { koganeOpenCooldown -= dt }
-        // While dead, Kogane is disabled so the trigger goes to respawn (opening
-        // the menu would swallow the trigger and pause the game, leaving you
-        // stuck on the death screen).
+        // While dead the menu stays shut so the buttons go to respawn (opening
+        // it would swallow them and pause the game, leaving you stuck on the
+        // death screen).
         if dead {
-            koganeMenuOpen = false; koganeFocused = false
-            prevKoganeTrigger = gi.dig
+            koganeMenuOpen = false
             return false
         }
-        // Focus: gaze direction vs the eye->companion direction, in world space.
-        let gaze = simd_normalize(player.aim())
-        let bf = player.bodyForward()                 // horizontal body forward
-        let right = SIMD3<Float>(bf.z, 0, -bf.x)
-        let up = SIMD3<Float>(0, 1, 0)
-        let dir = simd_normalize(bf * Self.koganeFwd + right * Self.koganeSide + up * Self.koganeUp)
-        koganeFocused = koganeSpriteVisible && simd_dot(gaze, dir) > Self.koganeFocusCos
-
-        let trigger = gi.dig                          // right trigger (pinch too, later)
-        let triggerEdge = trigger && !prevKoganeTrigger
         let menuBtnEdge = gi.koganeMenu && !prevKoganeMenuBtn   // right Options / Esc: open the menu
         prevKoganeMenuBtn = gi.koganeMenu
-        prevKoganeTrigger = trigger
         let cancel = gi.place || gi.cancel
         let cancelEdge = cancel && !prevKoganeCancel
         prevKoganeCancel = cancel
 
         #if targetEnvironment(simulator)
-        // No headset input in the sim: force focus so the companion is always
-        // visible (only while it's shown at all: with the sprite hidden, forced
-        // focus made every trigger press open the menu). The menu auto-opens
-        // (for a screenshot) only when the demo default is set, so normal sim
-        // runs aren't blocked by the panel.
-        koganeFocused = koganeSpriteVisible
+        // The menu auto-opens (for a screenshot) only when the demo default is
+        // set, so normal sim runs aren't blocked by the panel.
         if UserDefaults.standard.bool(forKey: "vrdev.koganeDemo") {
             koganeSimClock += dt
             // (skipped when the sim run is screenshotting the inventory panel instead)
@@ -3969,9 +3930,8 @@ final class WorldSession {
             dismissChat()
             return false
         }
-        if (koganeFocused && triggerEdge) || (menuBtnEdge && !inventoryOpen) {
+        if menuBtnEdge && !inventoryOpen {
             koganeMenuOpen = true; koganeSel = 0; koganeOpenCooldown = 0.6
-            gi.dig = false                            // open the menu instead of digging
             print("[kogane] menu opened"); fflush(stdout)
         }
         return false
@@ -4020,155 +3980,6 @@ final class WorldSession {
             selectHotbar((client.wieldIndex + dir + hb) % hb, how: "twist")
             input.rumble(intensity: 0.45, sharpness: 0.9, leftOnly: true)
         }
-    }
-
-    // MARK: Diamond dowsing
-    // A hidden extra. The Konami code on the controllers (left stick up up
-    // down down left right left right, then Circle, then Cross) turns it on or
-    // off, remembered across launches. While on, holding both grips dowses:
-    // the right controller pulses faster and stronger the closer it points at
-    // the nearest diamond ore in the loaded world (32 nodes), and those grips
-    // don't sprint or place while it's held. It shows ore desktop players
-    // can't see, hence hidden rather than a setting.
-    private enum KonamiToken: Equatable { case up, down, left, right, b, a }
-    private static let konami: [KonamiToken] = [.up, .up, .down, .down, .left, .right, .left, .right, .b, .a]
-    private var konamiInput: [KonamiToken] = []
-    private var konamiLastAt: Double = 0
-    private var konamiStickArmed = true
-    private var konamiPrevB = false, konamiPrevA = false
-    private var konamiInventoryWasOpen = false   // inventory state before the code's Circle
-    private static let dowsingKey = "voxel.dowsing"
-    private var dowsingUnlocked = UserDefaults.standard.bool(forKey: WorldSession.dowsingKey)
-
-    private func stepKonami(_ gi: GameInput.State) {
-        let now = AppClock.seconds
-        func push(_ t: KonamiToken) {
-            if now - konamiLastAt > 3 { konamiInput.removeAll() }   // too slow: start over
-            konamiLastAt = now
-            if t == .b { konamiInventoryWasOpen = inventoryOpen }
-            konamiInput.append(t)
-            if konamiInput.count > Self.konami.count { konamiInput.removeFirst(konamiInput.count - Self.konami.count) }
-            guard konamiInput == Self.konami else { return }
-            konamiInput.removeAll()
-            dowsingUnlocked.toggle()
-            UserDefaults.standard.set(dowsingUnlocked, forKey: Self.dowsingKey)
-            // The code's Circle opened the inventory on its way through; close it.
-            if inventoryOpen && !konamiInventoryWasOpen { toggleInventory() }
-            noticeText = dowsingUnlocked ? "Diamond dowsing on: hold both grips" : "Diamond dowsing off"
-            noticeExpiry = AppClock.seconds + 3
-            input.rumble(intensity: 0.8, sharpness: 0.5, duration: 0.25)
-            print("[dowse] konami -> \(dowsingUnlocked ? "on" : "off")"); fflush(stdout)
-        }
-        // Stick flicks (left stick, or the right stick / arrow keys for left and
-        // right): one token per push past 0.7, re-armed once it's back near centre.
-        let mx = gi.move.x, my = gi.move.y, tx = gi.turn
-        let mag = max(abs(mx), abs(my), abs(tx))
-        if konamiStickArmed, mag > 0.7 {
-            konamiStickArmed = false
-            if abs(my) >= abs(mx) && abs(my) >= abs(tx) { push(my > 0 ? .up : .down) }
-            else { push((abs(mx) >= abs(tx) ? mx : tx) > 0 ? .right : .left) }
-        } else if mag < 0.3 {
-            konamiStickArmed = true
-        }
-        if gi.inventory && !konamiPrevB { push(.b) }
-        if gi.cross && !konamiPrevA { push(.a) }
-        konamiPrevB = gi.inventory; konamiPrevA = gi.cross
-    }
-
-    private var dowsing = false
-    private var dowseTarget: SIMD3<Int>? = nil
-    private var dowseSearchTimer: Float = 0
-    private var dowsePulse: Float = 0          // 0..1 toward the next pulse
-    private var dowseLogTimer: Float = 0
-    private static let dowseRadius = 32
-
-    private var prevDowseGripR = false
-    private var dowseHoldR = false, dowseHoldL = false   // after dowsing: keep that grip inert until released
-    private func stepDowsing(_ gi: inout GameInput.State, dt: Float) {
-        let usable = dowsingUnlocked && !inventoryOpen && !koganeMenuOpen && !keyboardOpen && !dead
-        // Starts only when the right grip is pressed while the left is already
-        // held, so that press is never a place (right first then left is just
-        // sprinting while placing). The controller grips themselves, not
-        // fast/place, which keys and the mouse also set.
-        let rightEdge = gi.gripR && !prevDowseGripR
-        prevDowseGripR = gi.gripR
-        let want = usable && gi.gripL && gi.gripR && (dowsing || rightEdge)
-        if want != dowsing {
-            dowsing = want
-            dowseTarget = nil; dowseSearchTimer = 0; dowsePulse = 0
-            if want {
-                chordWait = 0   // no replay of a half-started drop chord as a place
-                input.rumble(intensity: 0.3, sharpness: 0.9, rightOnly: true)
-            } else {
-                // Whichever grip is still down stays inert until it's let go,
-                // or releasing the other one first would place or sprint.
-                dowseHoldR = gi.gripR; dowseHoldL = gi.gripL
-            }
-            print("[dowse] \(want ? "start" : "stop")"); fflush(stdout)
-        }
-        if dowseHoldR { if gi.gripR { gi.place = false } else { dowseHoldR = false } }
-        if dowseHoldL { if gi.gripL { gi.fast = false } else { dowseHoldL = false } }
-        guard dowsing else { return }
-        // The grips are the dowsing rods now: no sprint, no placing.
-        gi.place = false; gi.fast = false
-        dowseSearchTimer -= dt
-        if dowseSearchTimer <= 0 { dowseSearchTimer = 1.5; dowseTarget = nearestDiamond() }
-        let (o, d) = inventoryRay()   // right controller, node space (gaze if none)
-        guard let t = dowseTarget else {
-            // Nothing in range: a faint tick now and then so you know it's working.
-            dowsePulse += dt / 1.5
-            if dowsePulse >= 1 { dowsePulse = 0; input.rumble(intensity: 0.08, sharpness: 0.3, rightOnly: true) }
-            return
-        }
-        let to = SIMD3<Float>(Float(t.x) + 0.5, Float(t.y) + 0.5, Float(t.z) + 0.5) - o
-        let dist = simd_length(to)
-        let align = simd_dot(simd_normalize(d), to / max(dist, 0.001))
-        // Pointing within ~60 degrees starts to count; dead on is fastest.
-        let k = pow(max(0, (align - 0.5) / 0.5), 2)
-        let near = max(0.35, min(1, 1 - dist / Float(Self.dowseRadius + 8)))
-        let rate = 1 + 11 * k                                   // pulses per second
-        dowsePulse += dt * rate
-        if dowsePulse >= 1 {
-            dowsePulse = 0
-            input.rumble(intensity: (0.15 + 0.65 * k) * near, sharpness: 0.4 + 0.5 * k, rightOnly: true)
-        }
-        dowseLogTimer += dt
-        if dowseLogTimer > 1 {
-            dowseLogTimer = 0
-            print("[dowse] target \(t) dist=\(Int(dist)) align=\(String(format: "%.2f", align)) rate=\(String(format: "%.1f", rate))/s"); fflush(stdout)
-        }
-    }
-
-    /// Closest diamond ore (stone or deepslate) within dowseRadius of the eye,
-    /// among loaded blocks. Runs every 1.5 s while dowsing: at most ~125
-    /// mapblocks of 4096 nodes.
-    private func nearestDiamond() -> SIMD3<Int>? {
-        // Looked up each search (every 1.5 s): ids change if the server's mods do.
-        let ids = ["mcl_core:stone_with_diamond", "mcl_deepslate:deepslate_with_diamond"].compactMap { client.nodes.id(for: $0) }
-        guard let id0 = ids.first else { return nil }
-        let id1 = ids.count > 1 ? ids[1] : id0
-        let eye = player.origin()
-        let e = SIMD3<Int>(Int(floor(eye.x)), Int(floor(eye.y)), Int(floor(eye.z)))
-        let r = Self.dowseRadius, rb = (r + 15) / 16
-        let eb = SIMD3<Int>(e.x >> 4, e.y >> 4, e.z >> 4)
-        let blocks = client.world.blocks
-        var best: SIMD3<Int>? = nil, bestD2 = r * r + 1
-        for bx in (eb.x - rb)...(eb.x + rb) { for by in (eb.y - rb)...(eb.y + rb) { for bz in (eb.z - rb)...(eb.z + rb) {
-            // Skip a mapblock whose nearest point is already out of range.
-            let lo = SIMD3(bx * 16, by * 16, bz * 16)
-            let cx = max(lo.x, min(e.x, lo.x + 15)) - e.x, cy = max(lo.y, min(e.y, lo.y + 15)) - e.y, cz = max(lo.z, min(e.z, lo.z + 15)) - e.z
-            guard cx * cx + cy * cy + cz * cz < bestD2, let b = blocks[SIMD3(bx, by, bz)] else { continue }
-            b.param0.withUnsafeBufferPointer { p0 in
-                for i in 0..<p0.count where p0[i] == id0 || p0[i] == id1 {
-                    // index = x + y*16 + z*256 (WorldMap.index)
-                    let n = SIMD3(lo.x + (i & 15), lo.y + ((i >> 4) & 15), lo.z + (i >> 8))
-                    let dv = n &- e
-                    let d2 = dv.x * dv.x + dv.y * dv.y + dv.z * dv.z
-                    if d2 < bestD2 { bestD2 = d2; best = n }
-                }
-            }
-        } } }
-        return best
     }
 
     // Create button: press time decides photo (tap) vs video (hold).
@@ -4609,8 +4420,7 @@ final class WorldSession {
             placeRepeatArmed = false
         }
         prevPlace = gi.place
-        // Not while dowsing: the "rods" near your face shouldn't eat.
-        updateEat(dt: dt, gripHeld: simGripOverride ?? (dowsing ? false : (gi.place || foodAtMouth(gi))))   // hold grip, or food to the mouth, to eat; also mirrors RMB bit
+        updateEat(dt: dt, gripHeld: simGripOverride ?? (gi.place || foodAtMouth(gi)))   // hold grip, or food to the mouth, to eat; also mirrors RMB bit
         client.digHeld = gi.dig                  // LMB control bit: mcl_playerplus reads control.LMB
         client.jumpHeld = gi.jump                // jump bit: horse jump, boat dismount
         // Sim aid: periodically dig straight down on the local dev world to
@@ -9414,14 +9224,7 @@ final class WorldSession {
             changed = true
             print("[death] text layer \(deathTextLayer)"); fflush(stdout)
         }
-        // Kogane companion sprite + menu text, baked once into the model array.
-        if koganeLayer < 0, let px = Self.renderKoganeRGBA(canvas: ModelTextureHandoff.size) {
-            koganeLayer = registerRGBALayer("#kogane", px); changed = true
-            print("[kogane] sprite layer \(koganeLayer)"); fflush(stdout)
-        }
-        if koganeClosedLayer < 0, let px = Self.renderKoganeRGBA(canvas: ModelTextureHandoff.size, closed: true) {
-            koganeClosedLayer = registerRGBALayer("#koganeclosed", px); changed = true
-        }
+        // Kogane menu text, baked once into the model array.
         // Filled renders drawn at their own aspect: a small-font render on a
         // square canvas stretched onto a 2:1 quad made the labels wide and squat.
         if koganeTitleLayer < 0, let r = Self.renderTextFilled("Menu", canvas: ModelTextureHandoff.size, lineHeight: true) {
@@ -10671,12 +10474,12 @@ final class WorldSession {
         }
     }
 
-    /// The Kogane companion sprite (always, once baked) plus, when its menu is
-    /// open, a head-locked panel with title, options, and a selection pointer.
-    /// Everything rides the model-texture stream in origin space (eye at 0).
+    /// The Kogane menu while open: a head-locked panel with title, options,
+    /// and a selection pointer, on the model-texture stream in origin space
+    /// (eye at 0).
     private func appendKogane(gaze: SIMD3<Float>, cosY: Float, sinY: Float,
                               v: inout [Float], idx: inout [UInt32]) {
-        guard koganeLayer >= 0, !dead else { return }   // hidden while dead (respawn owns the trigger)
+        guard !dead else { return }
         // Real head frame in origin space (identity in the sim). Overlays are
         // placed as head * localOffset, which makes them truly head-locked: at the
         // real head height and orientation, so they don't sit low or rotate.
@@ -10685,29 +10488,6 @@ final class WorldSession {
         let hr = simd_normalize(SIMD3<Float>(hx.columns.0.x, hx.columns.0.y, hx.columns.0.z))
         let hu = simd_normalize(SIMD3<Float>(hx.columns.1.x, hx.columns.1.y, hx.columns.1.z))
         let hf = -simd_normalize(SIMD3<Float>(hx.columns.2.x, hx.columns.2.y, hx.columns.2.z))
-
-        // Companion: body-anchored (forward-left of the body so you can turn to
-        // look at it), at head height, offset from the real head position.
-        let bf = player.bodyForward()
-        let rightW = SIMD3<Float>(bf.z, 0, -bf.x)
-        let offW = bf * Self.koganeFwd + rightW * Self.koganeSide + SIMD3<Float>(0, Self.koganeUp, 0)
-        let cx = offW.x * cosY - offW.z * sinY
-        let cz = -(offW.x * sinY + offW.z * cosY)   // mirrored like the world
-        let bob = sin(koganeBob * 2.2) * 0.012
-        let center = headPos + SIMD3<Float>(cx, offW.y + bob, cz)
-        // Sprite billboards toward the head so it keeps facing you as you turn.
-        let toEye = simd_normalize(headPos - center)
-        var sRight = simd_cross(SIMD3<Float>(0, 1, 0), toEye)
-        let srl = simd_length(sRight); sRight = srl > 1e-4 ? sRight / srl : hr
-        let sUp = simd_normalize(simd_cross(toEye, sRight))
-        _ = (center, sRight, sUp)   // computed for the sprite; silence unused when hidden
-        if koganeSpriteVisible {
-            let sprite = (koganeFocused && koganeClosedLayer >= 0) ? koganeLayer
-                       : (koganeClosedLayer >= 0 ? koganeClosedLayer : koganeLayer)
-            let half: Float = koganeFocused ? 0.062 : 0.046
-            appendQuad(center: center, right: sRight, up: sUp, hw: half, hh: half,
-                       layer: sprite, tint: 16777215, v: &v, idx: &idx)
-        }
 
         guard koganeMenuOpen, highlightLayer >= 0 else { return }
         let gold = Self.packTint(232, 184, 64)
@@ -10826,8 +10606,6 @@ final class WorldSession {
         return layer
     }
 
-    /// Draw the Kogane companion: a round golden shikigami with a face, on a
-    /// transparent square canvas, for the model-texture array.
     // Bow / crossbow aim marker: a ring where the arrow would land, from
     // VoxeLibre's launch (mcl_bows: player pos + 1.5 up, along the look
     // direction; bow speed 40 * charge over 0.5 s, at least 4; loaded crossbow
@@ -10984,81 +10762,6 @@ final class WorldSession {
         ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.setLineWidth(c * 0.08); ctx.strokeEllipse(in: r)
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fillEllipse(in: CGRect(x: c * 0.46, y: c * 0.46, width: c * 0.08, height: c * 0.08))
-        guard let base = ctx.data else { return nil }
-        var px = [UInt8](repeating: 0, count: canvas * canvas * 4)
-        px.withUnsafeMutableBytes { _ = memcpy($0.baseAddress, base, canvas * canvas * 4) }
-        return px
-    }
-
-    static func renderKoganeRGBA(canvas: Int, closed: Bool = false) -> [UInt8]? {
-        let cs = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(data: nil, width: canvas, height: canvas, bitsPerComponent: 8,
-                                  bytesPerRow: canvas * 4, space: cs,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let s = CGFloat(canvas)
-        ctx.clear(CGRect(x: 0, y: 0, width: s, height: s))
-        ctx.setLineJoin(.round); ctx.setLineCap(.round)
-        // The Culling Game Kogane: a small white shikigami with a skull-shaped
-        // head, a segmented (three-part) body, little wings, and a black tail
-        // that curls. White fill, black outline (see JJK wiki reference).
-        let black = CGColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1)
-        let white = CGColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1)
-        let outline = s * 0.017
-        func fill(_ c: CGColor) { ctx.setFillColor(c) }
-        // Fill white + stroke a black outline for one path (the outline between
-        // overlapping segments reads as the body's segmentation).
-        func shell(_ rect: CGRect) {
-            let p = CGPath(ellipseIn: rect, transform: nil)
-            ctx.addPath(p); fill(white); ctx.fillPath()
-            ctx.addPath(p); ctx.setStrokeColor(black); ctx.setLineWidth(outline); ctx.strokePath()
-        }
-
-        // Black tail: a thick curl sweeping out from the bottom to the right.
-        // Drawn first so the body sits over its root.
-        ctx.setStrokeColor(black); ctx.setLineWidth(s*0.055)
-        ctx.move(to: CGPoint(x: s*0.50, y: s*0.20))
-        ctx.addCurve(to: CGPoint(x: s*0.82, y: s*0.20),
-                     control1: CGPoint(x: s*0.52, y: s*0.03),
-                     control2: CGPoint(x: s*0.86, y: s*0.05))
-        ctx.strokePath()
-        fill(black); ctx.fillEllipse(in: CGRect(x: s*0.80, y: s*0.185, width: s*0.045, height: s*0.045))
-
-        // Wings: small rounded pair high on the sides, behind the body.
-        for dx: CGFloat in [-1, 1] {
-            shell(CGRect(x: s*(0.50 + dx*0.31) - s*0.10, y: s*0.50, width: s*0.20, height: s*0.15))
-        }
-
-        // Body: three stacked segments, largest under the head, tapering down.
-        shell(CGRect(x: s*(0.5-0.17), y: s*0.16, width: s*0.34, height: s*0.20))   // bottom
-        shell(CGRect(x: s*(0.5-0.21), y: s*0.28, width: s*0.42, height: s*0.24))   // middle
-        shell(CGRect(x: s*(0.5-0.25), y: s*0.42, width: s*0.50, height: s*0.28))   // upper
-
-        // Skull head: a rounded dome on top.
-        shell(CGRect(x: s*0.31, y: s*0.60, width: s*0.38, height: s*0.33))
-
-        // Eye sockets. Open = round dark hollows with a glint (you're looking at
-        // it); closed = shallow arcs (the focus cue while you're not).
-        if closed {
-            ctx.setStrokeColor(black); ctx.setLineWidth(s*0.022)
-            for cxp: CGFloat in [0.43, 0.57] {
-                ctx.addArc(center: CGPoint(x: s*cxp, y: s*0.75), radius: s*0.05,
-                           startAngle: .pi*0.15, endAngle: .pi*0.85, clockwise: false)
-                ctx.strokePath()
-            }
-        } else {
-            fill(black)
-            ctx.fillEllipse(in: CGRect(x: s*0.385, y: s*0.70, width: s*0.085, height: s*0.11))
-            ctx.fillEllipse(in: CGRect(x: s*0.53, y: s*0.70, width: s*0.085, height: s*0.11))
-            fill(white)   // glints
-            ctx.fillEllipse(in: CGRect(x: s*0.405, y: s*0.755, width: s*0.022, height: s*0.03))
-            ctx.fillEllipse(in: CGRect(x: s*0.55, y: s*0.755, width: s*0.022, height: s*0.03))
-        }
-        // Skull nose: a small dark triangle low-centre on the face.
-        fill(black)
-        ctx.move(to: CGPoint(x: s*0.50, y: s*0.635))
-        ctx.addLine(to: CGPoint(x: s*0.475, y: s*0.675))
-        ctx.addLine(to: CGPoint(x: s*0.525, y: s*0.675))
-        ctx.closePath(); ctx.fillPath()
         guard let base = ctx.data else { return nil }
         var px = [UInt8](repeating: 0, count: canvas * canvas * 4)
         px.withUnsafeMutableBytes { _ = memcpy($0.baseAddress, base, canvas * canvas * 4) }

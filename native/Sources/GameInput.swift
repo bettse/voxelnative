@@ -46,7 +46,7 @@ final class GameInput {
         var inventory = false   // RIGHT O (Button B): toggle the inventory panel
         var koganeMenu = false  // RIGHT Menu (Options) or Esc: open the pause menu
         var dismissChat = false // RIGHT stick click: clear the join/chat lines
-        var cross = false       // RIGHT X (Button A): use hotbar slot 1 in place; also the Konami code's final "A"
+        var cross = false       // RIGHT X (Button A): use hotbar slot 1 in place
         var gripL = false, gripR = false   // the controller grips themselves (fast/place also come from keys)
         var menuNavY: Float = 0 // EITHER stick Y, for menu navigation
         var menuSelect = false  // EITHER trigger, for menu confirm
@@ -352,7 +352,7 @@ final class GameInput {
                 if gp.buttonX.isPressed { s.hotbarPrev = true }   // left square -> prev hotbar
                 if gp.buttonY.isPressed { s.hotbarNext = true }   // left triangle -> next hotbar
                 if gp.buttonB.isPressed { s.inventory = true }    // right O -> inventory
-                if gp.buttonA.isPressed { s.cross = true }        // right X: use hotbar slot 1 / Konami "A"
+                if gp.buttonA.isPressed { s.cross = true }        // right X: use hotbar slot 1
                 if gp.rightThumbstickButton?.isPressed == true { s.dismissChat = true }   // right stick click -> clear chat
                 let ry = dz(gp.rightThumbstick.yAxis.value)
                 if ry != 0 { s.hotbarAxis = ry }
@@ -404,7 +404,7 @@ final class GameInput {
                 if trigger { s.dig = true }
                 if grip { s.place = true; rightGrip = true }
                 if p.buttons["Button B"]?.isPressed == true { s.inventory = true }    // right O
-                // Right X (Button A): use hotbar slot 1 in place (also the Konami "A").
+                // Right X (Button A): use hotbar slot 1 in place.
                 if p.buttons["Button A"]?.isPressed == true { s.cross = true }
                 if p.buttons["Thumbstick Button"]?.isPressed == true { s.dismissChat = true }   // right stick click -> clear chat
                 // Right Options: the pause menu, and backs out of a panel first (like Esc).
