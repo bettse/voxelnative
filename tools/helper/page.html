@@ -382,7 +382,7 @@ const inFlight = (w) => [...pending.values()].filter(p => p.w === w).length + [.
 // Everything here is best effort: a private window or a full disk just
 // means generating again.
 let db = null, cacheKey = "", genStats = { n: 0, ms: 0, hits: 0 };
-const CACHE_VERSION = "v1", CACHE_MAX = 2400, CACHE_TRIM = 400;
+const CACHE_VERSION = "v2", CACHE_MAX = 2400, CACHE_TRIM = 400;
 function openDb() {
   return new Promise((res) => {
     try {
@@ -899,7 +899,9 @@ function generate() {
   tiles = new Map(); pending = new Map(); ready = false; generation++;
   const src = document.getElementById("genSrc").textContent;
   // The cache key covers the seed, the map settings and the generator itself.
-  cacheKey = CACHE_VERSION + ":" + fnv(meta) + ":" + fnv(src) + ":" + cpuSel.value + "|";
+  // ...and the embedded game tables: a rebuild can change what a structure
+  // carries without touching the worker source.
+  cacheKey = CACHE_VERSION + ":" + fnv(meta) + ":" + fnv(src) + ":" + fnv(JSON.stringify([BIOMES, DECOS, STRUCTS, GROUPS])) + ":" + cpuSel.value + "|";
   const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
   workers = [];
   const gen = generation;
