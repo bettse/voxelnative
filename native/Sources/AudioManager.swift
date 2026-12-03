@@ -53,39 +53,6 @@ final class ViewSettings {
     static let minBlocks = 3, maxBlocks = 12, defaultBlocks = 8
     private let defaults = UserDefaults.standard
     private let key = "view.blocks"
-    // How far the head-locked HUD (hearts, hunger, XP, effects, text) sits
-    // from the head, as a multiplier of the tuned distances (1.2 to 1.35 m).
-    // Cached: the session tick and the renderer read it every frame.
-    static let hudMin: Float = 0.6, hudMax: Float = 1.8
-    private var hudCached: Float = {
-        let v = UserDefaults.standard.float(forKey: "view.hudDistance")
-        return v == 0 ? 1 : max(ViewSettings.hudMin, min(ViewSettings.hudMax, v))
-    }()
-    var hudDistance: Float {
-        get { hudCached }
-        set {
-            hudCached = max(Self.hudMin, min(Self.hudMax, newValue))
-            defaults.set(hudCached, forKey: "view.hudDistance")
-        }
-    }
-    // How far out from the centre of view the head-locked HUD spreads: a
-    // multiplier on every angular position (hearts, hunger, XP, the server's
-    // corner elements, notices), never on sizes. 1.0 is the layout tuned for
-    // a +-0.36 rad window, which hugged the middle of the view on the device.
-    // 1.15 is what read best on the headset once the coordinates moved under
-    // the minimap: wider pushed the corner text past comfortable reading.
-    static let spreadMin: Float = 1.0, spreadMax: Float = 1.6, spreadDefault: Float = 1.15
-    private var spreadCached: Float = {
-        let v = UserDefaults.standard.float(forKey: "view.hudSpread")
-        return v == 0 ? ViewSettings.spreadDefault : max(ViewSettings.spreadMin, min(ViewSettings.spreadMax, v))
-    }()
-    var hudSpread: Float {
-        get { spreadCached }
-        set {
-            spreadCached = max(Self.spreadMin, min(Self.spreadMax, newValue))
-            defaults.set(spreadCached, forKey: "view.hudSpread")
-        }
-    }
     // Ore finder: outline diamond ore and ancient debris within 30 nodes,
     // drawn through whatever is in the way. A VR concession: scanning a rock
     // face for the odd blue speck is far slower in the headset than at a desk.

@@ -530,8 +530,6 @@ final class WorldSession {
     // its basis re-normalized) ~7x/frame, each call locking PlayerState. The pose
     // is fixed for the frame, so one read feeds every HUD/nametag helper.
     private var frameHeadXform = matrix_identity_float4x4
-    private var hudK: Float = 1                     // ViewSettings.hudDistance, read once per tick
-    private var hudS: Float = 1                     // ViewSettings.hudSpread, read once per tick
     private struct ActiveSpawner { let spec: Client.ParticleSpawner; var emitted: Int; var age: Float; var gone: Float; var spawnRemainder: Float = 0 }
     private var activeSpawners: [Int: ActiveSpawner] = [:]
     private var digElapsed: Float = 0
@@ -6245,7 +6243,7 @@ final class WorldSession {
     // Server HUD elements: generic image/text/waypoint elements from
     // HUDADD (boss bars, potion effects, vignettes), drawn in the overlay
     // against a nominal 1920x1080 screen mapped onto a 16:9 window
-    // (+-0.36 x +-0.2025 rad, times the HUD spread setting) 1.2 m ahead.
+    // (+-0.36 x +-0.2025 rad, times hudSpread) 1.2 m ahead.
     // Statbars and the XP pair have their own paths.
     private var hudTextLayers: [Int: (layer: Int, text: String, aspect: Float)] = [:]
     private var hudTextBlocks: [Int: (layers: [Int], text: String, aspect: Float, lines: Int, lineToCap: Float)] = [:]
@@ -6255,11 +6253,15 @@ final class WorldSession {
     // square texture draws square and text keeps its glyph shape. A taller
     // window used to stretch every server image and glyph 1.58x vertically.
     private static let hudHalfAngleBase = SIMD2<Float>(0.36, 0.2025)
-    // The HUD spread setting grows the window and the nominal screen together,
-    // so the angle per pixel (and with it every size) stays put while the
-    // corner-anchored elements move out toward the edge of view.
-    private var hudScreen: SIMD2<Float> { Self.hudScreenBase * hudS }
-    private var hudHalfAngle: SIMD2<Float> { Self.hudHalfAngleBase * hudS }
+    // The spread grows the window and the nominal screen together, so the
+    // angle per pixel (and with it every size) stays put while the
+    // corner-anchored elements move out toward the edge of view. 1.0 hugged
+    // the middle of the view on the device; 1.15 read best once the
+    // coordinates moved under the minimap, and wider pushed the corner text
+    // past comfortable reading. It was a launcher slider for a while.
+    static let hudSpread: Float = 1.15
+    private var hudScreen: SIMD2<Float> { Self.hudScreenBase * Self.hudSpread }
+    private var hudHalfAngle: SIMD2<Float> { Self.hudHalfAngleBase * Self.hudSpread }
     private static let hudDepth: Float = 1.2
     /// Desktop HUD sizes are tuned for a monitor, where 20 px of text is fine;
     /// at the same angular size in VR it's unreadable. Sizes (not positions)
@@ -6573,8 +6575,7 @@ final class WorldSession {
             // edge so x y z still read left to right), text rows 22 and 37
             // (tight under the minimap: at 50 and 65 the gap read as a hole).
             // Top right, under the minimap when it shows: top left put them
-            // out at the edge of the comfortable zone once the HUD spread
-            // grew, and the right side already has the minimap to sit under.
+            // out at the edge of the comfortable zone at this spread, and the right side already has the minimap to sit under.
             let cx: Float = -(30 + 52 * Float(2 - k))
             var label = Client.HudElement()
             label.type = 1; label.text = axis; label.pos = SIMD2(1, 0); label.align = SIMD2(0, 1)
@@ -6840,7 +6841,7 @@ final class WorldSession {
         let hr = simd_normalize(SIMD3<Float>(hx.columns.0.x, hx.columns.0.y, hx.columns.0.z))
         let hu = simd_normalize(SIMD3<Float>(hx.columns.1.x, hx.columns.1.y, hx.columns.1.z))
         let hf = -simd_normalize(SIMD3<Float>(hx.columns.2.x, hx.columns.2.y, hx.columns.2.z))
-        let D = Self.hudDepth * hudK
+        let D = Self.hudDepth
         let kx = 2 * hudHalfAngle.x / hudScreen.x, ky = 2 * hudHalfAngle.y / hudScreen.y
         let radiusPx = Self.minimapRadiusPx
         // The top lines up with mcl_potions' effect icons (offset y=3).
@@ -6960,7 +6961,7 @@ final class WorldSession {
         let hr = simd_normalize(SIMD3<Float>(hx.columns.0.x, hx.columns.0.y, hx.columns.0.z))
         let hu = simd_normalize(SIMD3<Float>(hx.columns.1.x, hx.columns.1.y, hx.columns.1.z))
         let hf = -simd_normalize(SIMD3<Float>(hx.columns.2.x, hx.columns.2.y, hx.columns.2.z))
-        let D = Self.hudDepth * hudK        // the HUD distance setting
+        let D = Self.hudDepth
         let kx = 2 * hudHalfAngle.x / hudScreen.x     // rad per nominal pixel
         let ky = 2 * hudHalfAngle.y / hudScreen.y
         // Origin-space point for a nominal screen pixel (y down), on the window.
@@ -7799,8 +7800,6 @@ final class WorldSession {
         // builds roll-free. With the raw basis the "sneaking"/"sprinting" tags
         // rolled with the head against the hearts next to them (Eric: weird).
         frameHeadXform = Renderer.levelCamera(player.headXform())
-        hudK = ViewSettings.shared.hudDistance
-        hudS = ViewSettings.shared.hudSpread
         // Snapshot the entity list once per tick and reuse it for both the model-
         // texture registration and the draw loop below, instead of filtering
         // objects.values into a fresh array twice.
@@ -8373,9 +8372,9 @@ final class WorldSession {
     /// counting health-boost and absorption rows. The hearts are 0.05 rad
     /// tall, so the bar at their own -0.28 cut across the icons.
     private func xpBarElev() -> Float {
-        var top: Float = -0.30 * hudS
+        var top: Float = -0.30 * Self.hudSpread
         var rest = hp - 20
-        while rest > 0 && top < -0.30 * hudS + 0.2 { top += 0.05; rest -= 20 }
+        while rest > 0 && top < -0.30 * Self.hudSpread + 0.2 { top += 0.05; rest -= 20 }
         if client.absorption > 0 { top += 0.045 }
         return top + 0.045
     }
@@ -8391,7 +8390,7 @@ final class WorldSession {
         // blue, regeneration) like vl_hudbars; plain red until one is known.
         let pair = client.healthIcon.flatMap { atlas.statusIconPairs[$0] }
         let full = pair?.full ?? atlas.healthFullLayer, half = pair?.half ?? atlas.healthHalfLayer
-        appendStatColumn(origin: origin, gaze: gaze, az: -0.20 * hudS, value: min(hp, 20),   // low row, left of centre (HUD B)
+        appendStatColumn(origin: origin, gaze: gaze, az: -0.20 * Self.hudSpread, value: min(hp, 20),   // low row, left of centre (HUD B)
                          full: full, half: half, empty: atlas.healthEmptyLayer, into: &billboards)
         // HP above 20 (health boost) stacks extra rows above, 20 HP each, the
         // way vl_hudbars layers its bar; without them losing health above 20
@@ -8400,14 +8399,14 @@ final class WorldSession {
         var rest = hp - 20
         while rest > 0 && rowElev < 0.2 {
             rowElev += 0.05   // a full icon apart, like vl_hudbars' first (unsquished) layers
-            appendStatColumn(origin: origin, gaze: gaze, az: -0.20 * hudS, value: min(rest, 20),
+            appendStatColumn(origin: origin, gaze: gaze, az: -0.20 * Self.hudSpread, value: min(rest, 20),
                              full: full, half: half, empty: -1, elevOffset: rowElev, into: &billboards)
             rest -= 20
         }
         // Absorption (golden apple): gold hearts in a row above the rest, only
         // as many as there are, like vl_hudbars' absorption part.
         if client.absorption > 0, let gold = atlas.statusIconPairs["mcl_potions_icon_absorb.png"] {
-            appendStatColumn(origin: origin, gaze: gaze, az: -0.20 * hudS, value: client.absorption,
+            appendStatColumn(origin: origin, gaze: gaze, az: -0.20 * Self.hudSpread, value: client.absorption,
                              full: gold.full, half: gold.half, empty: -1, elevOffset: rowElev + 0.045, into: &billboards)
         }
     }
@@ -8431,7 +8430,7 @@ final class WorldSession {
         guard xpHudShown else { return }
         let (_, fraction) = xpDisplay()
         let frac = max(0, min(1, fraction))
-        let hudDist = Self.xpHudDist * hudK   // follows the HUD distance setting like the hearts
+        let hudDist = Self.xpHudDist
         // A flat row across the bottom of view, just above the hearts / hunger
         // rows: one track quad and one fill quad over its left `fraction`.
         // It used to be 12 segments on an arc, each at its own depth and
@@ -8479,7 +8478,7 @@ final class WorldSession {
         let dir = simd_normalize(hf + hu * tanf(xpBarElev() + 0.05))
         // Same distance as the bar, the digits scaled to keep their old size.
         let k = Self.xpHudDist / 1.7
-        let center = headPos + dir * Self.xpHudDist * hudK
+        let center = headPos + dir * Self.xpHudDist
         appendQuad(center: center, right: hr, up: hu, hw: 0.10 * k, hh: 0.10 * k,
                    layer: xpLevelLayer, tint: Self.packTint(128, 255, 32), v: &v, idx: &idx)
     }
@@ -8491,7 +8490,7 @@ final class WorldSession {
     private func appendHungerHUD(origin: SIMD3<Float>, gaze: SIMD3<Float>,
                                  into billboards: inout [EntityInstance]) {
         let pair = client.hungerIcon.flatMap { atlas.statusIconPairs[$0] }   // food poisoning swaps the icon
-        appendStatColumn(origin: origin, gaze: gaze, az: 0.20 * hudS, value: hunger,   // low row, right of centre (HUD B)
+        appendStatColumn(origin: origin, gaze: gaze, az: 0.20 * Self.hudSpread, value: hunger,   // low row, right of centre (HUD B)
                          full: pair?.full ?? atlas.hungerFullLayer, half: pair?.half ?? atlas.hungerHalfLayer,
                          empty: atlas.hungerEmptyLayer, into: &billboards)
     }
@@ -8504,9 +8503,9 @@ final class WorldSession {
     private func appendBreathHUD(origin: SIMD3<Float>, gaze: SIMD3<Float>,
                                  into billboards: inout [EntityInstance]) {
         guard breath < 20 else { return }
-        let hudDist: Float = 1.35 * hudK   // focal plane (HUD P1); hudK = the HUD distance setting
+        let hudDist: Float = 1.35   // focal plane (HUD P1)
         let size: Float = 0.05 * hudDist
-        let elev: Float = 0.30 * hudS     // above the gaze (top of view)
+        let elev: Float = 0.30 * Self.hudSpread     // above the gaze (top of view)
         let step: Float = 0.055
         let az0 = -Float(9) * step / 2    // centred row of 10
         let (fwd, right, up) = stableFrame(gaze, horizFwd: player.bodyForward())
@@ -8531,9 +8530,9 @@ final class WorldSession {
                                   az: Float, value: Int,
                                   full: Int32, half: Int32, empty: Int32, elevOffset: Float = 0,
                                   into billboards: inout [EntityInstance]) {
-        let hudDist: Float = 1.35 * hudK   // on the panel focal plane (HUD P1); hudK = the HUD distance setting
+        let hudDist: Float = 1.35   // on the panel focal plane (HUD P1)
         let size: Float = 0.042 * hudDist
-        let elev: Float = -0.30 * hudS + elevOffset   // low band, below the gaze (HUD P3/B)
+        let elev: Float = -0.30 * Self.hudSpread + elevOffset   // low band, below the gaze (HUD P3/B)
         // Icons overlap by 1/9 of their width like Minecraft's 9 px hearts on
         // an 8 px pitch; a 0.05 rad icon on a 0.032 step hid the half-heart edge.
         let hstep: Float = 0.042 * 8 / 9   // radians between icons, left to right
@@ -10411,7 +10410,7 @@ final class WorldSession {
         let hf = -simd_normalize(SIMD3<Float>(hx.columns.2.x, hx.columns.2.y, hx.columns.2.z))
         // Well up in the UPPER visual field and pushed back so it doesn't sit over
         // the action (Eric: the "Bug note saved" banner was still too prominent).
-        let center = headPos + hf * 1.5 * hudK + hu * 0.30 * hudS
+        let center = headPos + hf * 1.5 + hu * 0.30 * Self.hudSpread
         // Backdrop is a short band; the text quad is SQUARE so the square text
         // canvas isn't squashed vertically (that made it a thin unreadable line).
         // The canvas margins are transparent, so only the centred text band shows.
@@ -10442,7 +10441,7 @@ final class WorldSession {
         // stacking downward. Text quads are square so the square text canvas isn't
         // squashed into a thin unreadable line (HUD P2).
         let ordered = active.reversed()   // newest first (top)
-        var oy: Float = 0.36 * hudS       // top edge well up in the upper field so a long MOTD/chat sits above the action, not over it (Eric)
+        var oy: Float = 0.36 * Self.hudSpread       // top edge well up in the upper field so a long MOTD/chat sits above the action, not over it (Eric)
         // An advancement arrives as a toast AND a chat line at the same moment,
         // and both live in the upper field: start the chat stack under the
         // toast's bottom edge while it shows (awardBox is last frame's, which is
@@ -10463,7 +10462,7 @@ final class WorldSession {
             var th = perLine * Float(max(1, chatRing[slot].lines))
             var tw = th * max(0.1, chatRing[slot].aspect)
             if tw > hMax { th *= hMax / tw; tw = hMax }
-            let center = headPos + hf * 1.7 * hudK + hu * (oy - th)   // top edge at oy; further out so a fresh MOTD isn't in your face (Eric)
+            let center = headPos + hf * 1.7 + hu * (oy - th)   // top edge at oy; further out so a fresh MOTD isn't in your face (Eric)
             let tint = Self.packTint(Int(255 * fade), Int(255 * fade), Int(255 * fade))
             // backdrop sized to the block + aspect-correct text quad over it
             appendQuad(center: center, right: hr, up: hu, hw: max(tw + 0.02, 0.12), hh: th + 0.012,
@@ -10494,7 +10493,7 @@ final class WorldSession {
         // Head-locked panel on the HUD window, not a fifth head-locked depth
         // (it used to float at 0.6 m, the near edge of comfortable text). The
         // layout below is in metres at 0.58 m and scales out to the HUD depth.
-        let k = Self.hudDepth * hudK / 0.58
+        let k = Self.hudDepth / 0.58
         func at(_ dist: Float, _ ox: Float, _ oy: Float) -> SIMD3<Float> {
             headPos + hf * (dist * k) + hr * (ox * k) + hu * (oy * k)
         }

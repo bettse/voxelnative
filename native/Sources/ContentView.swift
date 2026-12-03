@@ -41,8 +41,6 @@ struct ContentView: View {
     @State private var viewBlocks = Double(ViewSettings.shared.blocks)   // view distance
     @State private var autojump = MoveSettings.shared.autojump
     @State private var physicalMove = MoveSettings.shared.physicalMove
-    @State private var hudDistance = ViewSettings.shared.hudDistance
-    @State private var hudSpread = ViewSettings.shared.hudSpread
     @State private var oreFinder = ViewSettings.shared.oreFinder
 
     // The app boots into this launcher window. On Connect it opens the immersive
@@ -488,24 +486,6 @@ struct ContentView: View {
             }
             .frame(maxWidth: 360)
             Text("Lower = fewer blocks drawn (cooler/quieter, shorter view).")
-                .font(.footnote).foregroundStyle(.secondary)
-            HStack {
-                Text("HUD distance")
-                Slider(value: $hudDistance, in: ViewSettings.hudMin...ViewSettings.hudMax)
-                    .onChange(of: hudDistance) { _, v in ViewSettings.shared.hudDistance = v }
-                Text(String(format: "%.1fx", hudDistance)).monospacedDigit().foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: 360)
-            Text("How far the health, hunger and other readouts float from your head (1.0x is the default).")
-                .font(.footnote).foregroundStyle(.secondary)
-            HStack {
-                Text("HUD spread")
-                Slider(value: $hudSpread, in: ViewSettings.spreadMin...ViewSettings.spreadMax)
-                    .onChange(of: hudSpread) { _, v in ViewSettings.shared.hudSpread = v }
-                Text(String(format: "%.2fx", hudSpread)).monospacedDigit().foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: 360)
-            Text("How far out from the centre of your view the readouts sit. Sizes stay the same; 1.0x keeps them close in.")
                 .font(.footnote).foregroundStyle(.secondary)
             Toggle("Auto-jump", isOn: $autojump)
                 .frame(maxWidth: 360)
