@@ -634,7 +634,7 @@ function draw() {
       ctx.lineWidth = 2; ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#b5472b"; ctx.stroke();
     }
     if (zoom >= labelZoom) {
-      const text = label + (p.note === "centre of the attempt" ? "?" : "") + (c.items.length > 1 ? ` +${c.items.length - 1}` : "");
+      const text = label + (p.variant ? ", " + p.variant : "") + (p.note === "centre of the attempt" ? "?" : "") + (c.items.length > 1 ? ` +${c.items.length - 1}` : "");
       const tw = ctx.measureText(text).width, bw = tw + 8, bh = fontPx + 6;
       const bx0 = c.px + R + 4, by0 = c.py - bh / 2;
       if (placed.some(r => bx0 < r[0] + r[2] && bx0 + bw > r[0] && by0 < r[1] + r[3] && by0 + bh > r[1])) continue;
@@ -722,7 +722,7 @@ function readoutAt(clientX, clientY, pin) {
   if (hit) {
     const items = hit.items.slice().sort((a, b) => rankOf(a.kind) - rankOf(b.kind)).slice(0, 5);
     for (const p of items) {
-      html += `<div class="lm">${glyphSVG(p.kind, coarse ? 22 : 18)}<span>${kindInfo(p.kind)[0]}${p.note === "centre of the attempt" ? "?" : ""} <b>${p.x}, ${p.z}</b></span></div>`;
+      html += `<div class="lm">${glyphSVG(p.kind, coarse ? 22 : 18)}<span>${kindInfo(p.kind)[0]}${p.variant ? ", " + p.variant : ""}${p.note === "centre of the attempt" ? "?" : ""} <b>${p.x}, ${p.z}</b></span></div>`;
     }
     if (hit.items.length > items.length) html += `<div class="muted">and ${hit.items.length - items.length} more</div>`;
     if (pin) {

@@ -53,6 +53,12 @@ function strongholds(seedStr, cpu) {
 
 // decorations: the resolved table in engine order (index = placement order);
 // structs: mcl_structures' table by name; groups: "group:x" -> node names.
+// Schematic names per kind, in the order the game lists them (the file pick
+// is an index into that list). The woodland "mansion" is a cabin (17x27
+// footprint, 22 tall, open balconies) or an outpost (23x19, 18 tall).
+const VARIANT_NAMES = {
+  woodland_cabin: ["cabin style", "outpost style"],
+};
 function makeStructures(gen, decorations, structs, groups, biomesByName) {
   const S = gen.settings, seed = gen.seed, CS = 80;
   const seedDouble = Number(S.seed);
@@ -169,7 +175,16 @@ function makeStructures(gen, decorations, structs, groups, biomesByName) {
             }
             if (solid < st.sidelen * st.sidelen) { if (!st.make_foundation) ok = false; else note = "foundation"; }
           }
-          if (ok) out.push({ kind: d.name.replace(/^mcl_structures:/, ""), x, y: py, z, note });
+          // Which schematic: the placer's next draw picks one of the files
+          // (after y_offset/on_place, which the cabin doesn't have). The dump
+          // keeps only the count, so the names are known per kind.
+          let variant = null;
+          if (st && typeof st.filenames === "number" && st.filenames > 1 && st.y_offset !== "function" && !st.on_place) {
+            const r = pr.range(1, st.filenames);
+            const names = VARIANT_NAMES[d.name.replace(/^mcl_structures:/, "")];
+            variant = names && names[r - 1] ? names[r - 1] : `variant ${r} of ${st.filenames}`;
+          }
+          if (ok) out.push({ kind: d.name.replace(/^mcl_structures:/, ""), x, y: py, z, note, variant });
           if (st && st.chunk_probability != null) break;
         }
       }
