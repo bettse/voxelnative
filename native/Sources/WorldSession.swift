@@ -874,7 +874,14 @@ final class WorldSession {
             guard c.count == 3 else { return "err node x y z" }
             let id = client.world.nodeId(SIMD3(c[0], c[1], c[2]))
             let name = id == WorldMap.CONTENT_AIR ? "air" : id == WorldMap.CONTENT_IGNORE ? "ignore" : client.nodes.name(id)
-            return simJSON(["name": name, "id": Int(id)])
+            let np = SIMD3(c[0], c[1], c[2])
+            var d: [String: Any] = ["name": name, "id": Int(id), "p2": Int(client.world.nodeParam2(np)), "light": Int(client.world.nodeLight(np))]
+            if let pal = atlas.paletteColors(id) {
+                d["palette"] = pal.count
+                let c = pal[min(Int(client.world.nodeParam2(np)), pal.count - 1)]
+                d["palColor"] = String(format: "#%02x%02x%02x", Int(c.x * 255), Int(c.y * 255), Int(c.z * 255))
+            } else { d["palette"] = 0; d["paletteName"] = client.nodes.paletteName(id) ?? "" }
+            return simJSON(d)
         case _ where what.hasPrefix("give "):
             // Creative mode only: the same inventory actions the desktop client
             // sends when you click an item in the creative list, so a script
