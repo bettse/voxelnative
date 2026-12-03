@@ -58,8 +58,16 @@ main { position: relative; flex: 1; min-height: 320px; display: flex; min-width:
 /* Tile progress: a strip along the top of the map. */
 .progress { position: absolute; left: 0; top: 0; height: 3px; width: 0; background: var(--accent); pointer-events: none; transition: width 150ms; z-index: 2; }
 /* Landmark legend: the same discs and glyphs the map draws. */
-.legend.lm { grid-template-columns: 22px 1fr; gap: 4px 8px; }
-.legend.lm svg { display: block; }
+.legend.lm { grid-template-columns: 1fr; gap: 2px; }
+.legend.lm svg { display: block; flex: none; }
+/* Each landmark row is a toggle: tap to hide that kind on the map, tap again
+   to show it. Hidden rows dim. */
+.legend.lm button.lmrow { display: flex; align-items: center; gap: 8px; width: 100%; padding: 2px 4px; margin: 0 -4px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.legend.lm button.lmrow:hover { background: rgba(127,127,127,0.12); }
+.legend.lm button.lmrow[aria-pressed="false"] { opacity: 0.38; }
+.legend.lm button.lmrow[aria-pressed="false"] span { text-decoration: line-through; }
+.legend.lm .lmall { grid-column: 1 / -1; font-size: 11px; color: var(--muted); background: none; border: 0; padding: 2px 4px; text-align: left; cursor: pointer; font-family: inherit; }
+.legend.lm .lmall:hover { color: var(--ink); }
 details#side { width: 230px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 12px 14px; font-size: 12px; }
 details#side > summary { display: none; }
 details#side h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 8px; }
@@ -206,7 +214,7 @@ main[hidden] { display: none !important; }
         This seed is 2<sup>63</sup> or more, and the stronghold rings then depend on how the server's CPU converts it to an integer. Pick the one the server runs on; the other choice is a different set of rings. Seeds below 2<sup>63</sup> convert the same way everywhere.</p>
     </details>
     <p>Terrain and biomes follow Luanti's generator (mapgen v7 and the biome picker) bit for bit, and landmarks follow the engine's decoration placer and VoxeLibre's placement rules; both checked against a headless render of the same seed. A village marked with ? is a chunk where the game attempts one; whether it is built depends on terrain checks the map approximates. Caves that open at the surface are not carved.</p>
-    <p>North (+z) is up and east (+x) is right, as on the game's minimap. Overworld sea level is y = 1. Tap (or hover) for height, biome and the nearest landmark; drag to pan, pinch or scroll to zoom, double-tap to zoom in, two-finger tap to zoom out.</p>
+    <p>North (+z) is up and east (+x) is right, as on the game's minimap. Overworld sea level is y = 1. Tap (or hover) for height, biome and the nearest landmark; drag to pan, pinch or scroll to zoom, double-tap to zoom in, two-finger tap to zoom out. Tap a landmark in the legend to hide that kind on the map, and again to bring it back.</p>
     <p>The Nether view shows what you would see from above its roof: the lava sea where it is open to the air, otherwise the lowest floor above the lava (brighter the higher it sits), and dark where the rock is solid. Biomes and the cave shapes follow the engine's noise; nether outposts, bulwarks, bridges and ruined portals follow the game's placement rules on those floors. A portal links overworld x,z to nether x,z divided by 8; switching realms moves the view accordingly.</p>
     </div>
   </details>
@@ -279,6 +287,17 @@ const KIND = {   // landmark kinds: label and marker colour
   ruined_portal_nether: ["Ruined portal", "#c58cff"],
 };
 const kindInfo = k => KIND[k] || [k.replace(/_/g, " "), "#dddddd"];
+// Landmark kinds hidden from the map (a tap on a legend row). Kinds that share
+// a label (the two ocean ruins, the two ruined portals) toggle together.
+const hiddenKinds = new Set();
+try { for (const k of JSON.parse(localStorage.getItem("seedmap.hidden") || "[]")) if (KIND[k]) hiddenKinds.add(k); } catch (_) {}
+const kindsLike = k => Object.keys(KIND).filter(o => kindInfo(o)[0] === kindInfo(k)[0]);
+function toggleKind(k) {
+  const hide = !hiddenKinds.has(k);
+  for (const o of kindsLike(k)) { if (hide) hiddenKinds.add(o); else hiddenKinds.delete(o); }
+  try { localStorage.setItem("seedmap.hidden", JSON.stringify([...hiddenKinds])); } catch (_) {}
+  selected = null; updateRealmUI(); draw();
+}
 // Marker glyphs: 16x16 paths drawn white inside a coloured disc with a dark
 // ring, so the shape reads on any biome (the thematic colours alone put a
 // sand temple on sand and a snow igloo on snow). The legend draws the same.
@@ -574,8 +593,8 @@ function draw() {
   // ones you hunt for sit on top; markers within a disc of each other merge
   // into one with a count. Labels at 2x (4x on touch) and only where they fit.
   const all = [];
-  for (const [key, list] of chunks) if (key[0] === realm[0]) for (const p of list) all.push(p);
-  if (realm === "overworld") for (const p of strongholdList) all.push(p);
+  for (const [key, list] of chunks) if (key[0] === realm[0]) for (const p of list) if (!hiddenKinds.has(p.kind)) all.push(p);
+  if (realm === "overworld") for (const p of strongholdList) if (!hiddenKinds.has(p.kind)) all.push(p);
   all.sort((a, b) => rankOf(b.kind) - rankOf(a.kind));
   const R = MARK_R, clusters = [];
   for (const p of all) {
@@ -821,9 +840,21 @@ document.getElementById("realmBtn").addEventListener("click", () => setRealm(rea
 function updateRealmUI() {
   for (const b of document.querySelectorAll(".zoom button[data-realm]")) b.setAttribute("aria-pressed", String(b.dataset.realm === realm));
   document.getElementById("realmBtn").textContent = realm === "nether" ? "Overworld" : "Nether";
-  document.getElementById("lmLegend").innerHTML = (realm === "nether" ? NETHER_KINDS : OVERWORLD_KINDS)
-    .map(k => `${glyphSVG(k, 22)}<span>${kindInfo(k)[0]}</span>`).join("");
+  const kinds = realm === "nether" ? NETHER_KINDS : OVERWORLD_KINDS;
+  const anyHidden = kinds.some(k => hiddenKinds.has(k));
+  document.getElementById("lmLegend").innerHTML = kinds
+    .map(k => `<button class="lmrow" type="button" data-kind="${k}" aria-pressed="${!hiddenKinds.has(k)}" title="${hiddenKinds.has(k) ? "Show" : "Hide"} on the map">${glyphSVG(k, 22)}<span>${kindInfo(k)[0]}</span></button>`).join("")
+    + (anyHidden ? `<button class="lmall" type="button" data-act="showall">Show all landmarks</button>` : "");
 }
+document.getElementById("lmLegend").addEventListener("click", (e) => {
+  const row = e.target.closest("button.lmrow");
+  if (row) { toggleKind(row.dataset.kind); return; }
+  if (e.target.closest("button.lmall")) {
+    hiddenKinds.clear();
+    try { localStorage.setItem("seedmap.hidden", "[]"); } catch (_) {}
+    selected = null; updateRealmUI(); draw();
+  }
+});
 function setMarkFields() {
   const m = markers[realm];
   document.getElementById("markX").value = m ? m[0] : ""; document.getElementById("markZ").value = m ? m[1] : "";
