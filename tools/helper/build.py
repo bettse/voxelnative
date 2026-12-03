@@ -51,7 +51,7 @@ groups = json.load(open(R + "/world/worldmap_groups.json"))
 landmarks = [d for d in decos if d.get("gen_callback") and str(d.get("name", "")).startswith("mcl_structures:")]
 keep_d = ("id", "name", "place_on", "spawn_by", "num_spawn_by", "sidelen", "fill_ratio", "noise_params", "biomes", "y_min", "y_max", "flags", "gen_callback")
 landmarks = [{k: d.get(k) for k in keep_d} for d in landmarks]
-keep_s = ("name", "sidelen", "solid_ground", "make_foundation", "chunk_probability", "y_offset", "terrain_feature")
+keep_s = ("name", "sidelen", "solid_ground", "make_foundation", "chunk_probability", "y_offset", "terrain_feature", "filenames", "on_place")   # filenames is the count: the schematic pick
 structs = [{k: x.get(k) for k in keep_s} for x in structs]
 used = set()
 for d in landmarks:
