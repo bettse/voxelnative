@@ -2935,16 +2935,17 @@ final class WorldSession {
             postEntities()
             return
         }
-        // Right face buttons cycle the hotbar selection (X = prev, O = next).
-        // Cycle within the server's hotbar size (HUD_SET_PARAM 1; VoxeLibre 9),
-        // capped by our 9 wrist slots.
+        // Left face buttons step the hotbar selection: triangle toward slot 1,
+        // square toward slot 9 (the other way round read as backwards on the
+        // headset). Cycle within the server's hotbar size (HUD_SET_PARAM 1;
+        // VoxeLibre 9), capped by our 9 wrist slots.
         let hb = max(1, min(client.hotbarItemCount, hotbar.count))
-        if gi.hotbarNext && !prevHotbarNext { selectHotbar((client.wieldIndex + 1) % hb) }
-        if gi.hotbarPrev && !prevHotbarPrev { selectHotbar((client.wieldIndex + hb - 1) % hb) }
+        if gi.hotbarNext && !prevHotbarNext { selectHotbar(hotbarStep(-1, hotbarSize: hb)) }
+        if gi.hotbarPrev && !prevHotbarPrev { selectHotbar(hotbarStep(+1, hotbarSize: hb)) }
         prevHotbarNext = gi.hotbarNext; prevHotbarPrev = gi.hotbarPrev
         stepWristTwist(gi, dt: dt, hotbarSize: hb)
-        // Right stick up / down steps the hotbar too (up = previous, like the
-        // mouse wheel): the left thumb is on the walk stick whenever you move,
+        // Right stick up / down steps the hotbar too (up = toward slot 9, down
+        // = toward slot 1): the left thumb is on the walk stick whenever you move,
         // so square / triangle can't be reached to pull a sword mid-run. A
         // flick steps once; the angle gate keeps a diagonal turn from stepping.
         // Not with a panel up: the stick is menu navigation there.
@@ -2953,10 +2954,10 @@ final class WorldSession {
         if !panelUp, abs(hy) > 0.7, abs(hy) > 1.5 * abs(gi.turn) {
             if hotbarFlickArmed {
                 hotbarFlickArmed = false; hotbarFlickHeld = 0
-                selectHotbar((client.wieldIndex + (hy > 0 ? hb - 1 : 1)) % hb, how: "flick")
+                selectHotbar(hotbarStep(hy > 0 ? +1 : -1, hotbarSize: hb), how: "flick")
             } else {
                 hotbarFlickHeld += dt
-                if hotbarFlickHeld > 0.4 { hotbarFlickHeld -= 0.3; selectHotbar((client.wieldIndex + (hy > 0 ? hb - 1 : 1)) % hb, how: "flick") }
+                if hotbarFlickHeld > 0.4 { hotbarFlickHeld -= 0.3; selectHotbar(hotbarStep(hy > 0 ? +1 : -1, hotbarSize: hb), how: "flick") }
             }
         } else if abs(hy) < 0.3 {
             hotbarFlickArmed = true
@@ -3343,6 +3344,7 @@ final class WorldSession {
             if sneakToggled { sneakToggled = false; latchHaptic(on: false); print("[sneak] toggle off"); fflush(stdout) }
         } else if !gi.sneakButton && prevSneakButton, !sneakPressClearsToggle, AppClock.seconds - sneakPressAt < 0.35 {
             sneakToggled = true; latchHaptic(on: true, double: false); print("[sneak] toggle on"); fflush(stdout)
+            if sprintToggled { sprintToggled = false; print("[sprint] toggle off (sneak took over)"); fflush(stdout) }
         }
         prevSneakButton = gi.sneakButton
         if sneakToggled { gi.sneak = true }
@@ -3352,9 +3354,11 @@ final class WorldSession {
             if sprintToggled { sprintToggled = false; latchHaptic(on: false); print("[sprint] toggle off"); fflush(stdout) }
         } else if !gi.gripL && prevGripL, !sprintPressClearsToggle, AppClock.seconds - sprintPressAt < 0.35 {
             sprintToggled = true; latchHaptic(on: true, double: true); print("[sprint] toggle on"); fflush(stdout)
+            if sneakToggled { sneakToggled = false; print("[sneak] toggle off (sprint took over)"); fflush(stdout) }
         }
         prevGripL = gi.gripL
-        if sprintToggled, !inventoryOpen, !formspecOpen, !keyboardOpen { gi.fast = true }
+        // One latch at a time: a held sneak also keeps the sprint latch quiet.
+        if sprintToggled, !gi.sneak, !inventoryOpen, !formspecOpen, !keyboardOpen { gi.fast = true }
         // Q drops the wielded stack (Shift+Q one item), a desktop key with no
         // controller button. Not while a panel or keyboard is up.
         if !inventoryOpen, !keyboardOpen, gi.drop && !prevDropKey { dropWielded(single: gi.sneak) }
@@ -3982,7 +3986,7 @@ final class WorldSession {
         while twistTimer >= 1 {
             twistTimer -= 1
             let dir = twistAngle > 0 ? 1 : -1
-            selectHotbar((client.wieldIndex + dir + hb) % hb, how: "twist")
+            selectHotbar(hotbarStep(dir, hotbarSize: hb), how: "twist")
             input.rumble(intensity: 0.45, sharpness: 0.9, leftOnly: true)
         }
     }
@@ -12062,6 +12066,20 @@ final class WorldSession {
                 self?.input.rumble(intensity: 0.5, sharpness: 0.9, duration: 0.05, leftOnly: true)
             }
         }
+    }
+
+    /// The next hotbar slot in `dir`, with runs of empty slots compressed: a
+    /// step onto an empty slot stops there once (the empty hand), and a step
+    /// from an empty slot skips the rest of that run to the next item. With
+    /// nothing in the bar at all it just steps.
+    private func hotbarStep(_ dir: Int, hotbarSize hb: Int) -> Int {
+        let cur = client.wieldIndex
+        func empty(_ i: Int) -> Bool { i >= hotbar.count || (hotbar[i] ?? "").isEmpty }
+        var j = (cur + dir + hb) % hb
+        guard empty(cur), empty(j) else { return j }
+        var n = 0
+        while empty(j) && n < hb { j = (j + dir + hb) % hb; n += 1 }
+        return n < hb ? j : (cur + dir + hb) % hb
     }
 
     /// Every in-game hotbar change goes through here (one log line per change).

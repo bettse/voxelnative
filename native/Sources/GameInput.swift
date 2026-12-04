@@ -39,9 +39,9 @@ final class GameInput {
         var jump = false
         var fast = false        // sprint (aux1); in a panel also the quick-move modifier (left grip / E / Ctrl)
         var sneak = false
-        var hotbarPrev = false  // LEFT face button (square / Button A on the left Sense)
-        var hotbarNext = false  // LEFT face button (triangle / Button B on the left Sense)
-        var hotbarAxis: Float = 0 // RIGHT stick Y: a flick up / down steps the hotbar prev / next
+        var hotbarPrev = false  // LEFT face button (square / Button A on the left Sense): steps toward slot 9
+        var hotbarNext = false  // LEFT face button (triangle / Button B on the left Sense): steps toward slot 1
+        var hotbarAxis: Float = 0 // RIGHT stick Y: a flick up steps toward slot 9, down toward slot 1
         var sneakButton = false // LEFT stick click itself (sneak also comes from Shift): a tap toggles sneak
         var inventory = false   // RIGHT O (Button B): toggle the inventory panel
         var koganeMenu = false  // RIGHT Menu (Options) or Esc: open the pause menu
