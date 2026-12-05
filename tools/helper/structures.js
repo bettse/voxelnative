@@ -58,7 +58,25 @@ function strongholds(seedStr, cpu) {
 // footprint, 22 tall, open balconies) or an outpost (23x19, 18 tall).
 const VARIANT_NAMES = {
   woodland_cabin: ["cabin style", "outpost style"],
+  // 13x17 with four chests vs the 21x40 tower with one chest and two anvils
+  pillager_outpost: ["short tower, 4 chests", "tall tower, 1 chest"],
+  // From the schematics' obsidian: 1 and 5 are whole 4x5 frames (5 sits on a
+  // lava pool), 2 is short two blocks, 3 is a stone ruin missing one block
+  // with almost no lava, 4 is the big 6x7 frame with nether brick and fire,
+  // 99 is the broken heart-shaped one.
+  ruined_portal_overworld: ["whole frame", "frame short 2 blocks", "stone ruin, 1 gap", "big frame, brick and fire", "whole frame on lava", "heart"],
+  ruined_portal_nether: ["whole frame", "frame short 2 blocks", "stone ruin, 1 gap", "big frame, brick and fire", "whole frame on lava", "heart"],
+  shipwreck: ["whole, broken deck, 3 chests", "whole with masts, 4 chests", "stern gone, 1 chest", "bow only, 1 chest", "stern only, 2 chests"],
+  cold_ocean_ruins: ["small", "small, magma", "large 16x16"],
+  warm_ocean_ruins: ["small", "small, lit", "large 16x16, 2 chests", "medium"],
+  jungle_temple: ["plain", "larger"],
+  ocean_temple: ["no chests", "2 chests"],
 };
+// Structures whose y_offset is a function draw one random number before the
+// schematic pick (place_structure calls y_offset(pr) first); the dump only
+// says "function", so the ranges are copied from the Lua. The draw count
+// depends on the bounds (PcgRandom rejection sampling), so they must match.
+const Y_OFFSET_DRAW = { shipwreck: [-4, -2], jungle_temple: [-3, 0], ocean_temple: [-2, 0] };
 function makeStructures(gen, decorations, structs, groups, biomesByName) {
   const S = gen.settings, seed = gen.seed, CS = 80;
   const seedDouble = Number(S.seed);
@@ -179,7 +197,10 @@ function makeStructures(gen, decorations, structs, groups, biomesByName) {
           // (after y_offset/on_place, which the cabin doesn't have). The dump
           // keeps only the count, so the names are known per kind.
           let variant = null;
-          if (st && typeof st.filenames === "number" && st.filenames > 1 && st.y_offset !== "function" && !st.on_place) {
+          const kindName = d.name.replace(/^mcl_structures:/, "");
+          const yo = Y_OFFSET_DRAW[kindName];
+          if (st && typeof st.filenames === "number" && st.filenames > 1 && (st.y_offset !== "function" || yo) && !st.on_place) {
+            if (st.y_offset === "function" && yo) pr.range(yo[0], yo[1]);
             const r = pr.range(1, st.filenames);
             const names = VARIANT_NAMES[d.name.replace(/^mcl_structures:/, "")];
             variant = names && names[r - 1] ? names[r - 1] : `variant ${r} of ${st.filenames}`;
