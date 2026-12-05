@@ -4401,7 +4401,7 @@ final class WorldSession {
                         // Immediate hit feedback; flash() skips immortal
                         // objects (armor stands, item frames), which take no damage.
                         client.objects.flash(obj.id, seconds: 0.25)
-                        print("[melee] punch object \(obj.id)"); fflush(stdout)
+                        print("[melee] punch object \(obj.id) \(client.objects.entity(obj.id)?.name ?? "?") d=\(String(format: "%.1f", obj.dist))"); fflush(stdout)
                     } else if !prevDig {
                         nodigDelay = max(nodigDelay, 0.15)
                     }
