@@ -64,8 +64,8 @@ const VARIANT_NAMES = {
   // lava pool), 2 is short two blocks, 3 is a stone ruin missing one block
   // with almost no lava, 4 is the big 6x7 frame with nether brick and fire,
   // 99 is the broken heart-shaped one.
-  ruined_portal_overworld: ["whole frame", "frame short 2 blocks", "stone ruin, 1 gap", "big frame, brick and fire", "whole frame on lava", "heart"],
-  ruined_portal_nether: ["whole frame", "frame short 2 blocks", "stone ruin, 1 gap", "big frame, brick and fire", "whole frame on lava", "heart"],
+  ruined_portal_overworld: ["tall", "short", "broken", "wide", "lava", "heart"],
+  ruined_portal_nether: ["tall", "short", "broken", "wide", "lava", "heart"],
   shipwreck: ["whole, broken deck, 3 chests", "whole with masts, 4 chests", "stern gone, 1 chest", "bow only, 1 chest", "stern only, 2 chests"],
   cold_ocean_ruins: ["small", "small, magma", "large 16x16"],
   warm_ocean_ruins: ["small", "small, lit", "large 16x16, 2 chests", "medium"],
