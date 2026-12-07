@@ -24,6 +24,11 @@ public final class WorldMap {
     }
 
     public private(set) var blocks: [SIMD3<Int>: MapBlock] = [:]
+    /// Drop every loaded block and its metadata: the client is about to join a
+    /// different server, whose world has nothing in common with this one.
+    public func removeAllBlocks() {
+        blocks.removeAll(); nodeMeta.removeAll(); nodeFormspecs.removeAll()
+    }
     /// Node-metadata inventories (chests, furnaces, ...) keyed by world node pos,
     /// list name -> stacks. Parsed from BLOCKDATA so a container's contents are
     /// available without a separate request.

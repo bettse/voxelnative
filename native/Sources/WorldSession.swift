@@ -1498,6 +1498,14 @@ final class WorldSession {
         print("[build] \(build)"); fflush(stdout)
         Client.processStart = PerfStats.processStart   // one origin for the t=+Ns join stamps
         print("[session] connecting to \(Self.host):\(Self.port) as \(Self.playerName) \(PerfStats.uptime())"); fflush(stdout)
+        // A different server than last time: nothing cached here belongs to
+        // its world. Without this the old blocks were re-posted for the new
+        // renderer, counted as "world ready", and the launcher dropped the
+        // player into the previous server's terrain while the new one had not
+        // even answered (Eric: "it loaded server A again").
+        let server = "\(Self.host):\(Self.port)"
+        let newServer = lastServer != nil && lastServer != server
+        lastServer = server
         // The reconnect-lifecycle flags and connProblem are session-queue state
         // (scheduleReconnect and the callbacks read them there), so set them on
         // the queue, not from this main-thread call. connect() also mutates
@@ -1511,6 +1519,7 @@ final class WorldSession {
             self.connEpoch += 1
             self.fatalDenied = false
             self.setPhase(.connecting)
+            if newServer { self.forgetWorld() }
             self.repostForNewRenderer()
             self.client.connect(host: Self.host, port: Self.port)
         }
@@ -1545,6 +1554,20 @@ final class WorldSession {
     /// the renderer, so send them again. Model textures (skins, mob textures,
     /// HUD/panel text) don't need it: they live in ModelTextureHandoff.gpuArray,
     /// which outlives the renderer. Session queue.
+    private var lastServer: String? = nil   // "host:port" of the previous start, to tell a server switch from a rejoin
+    /// Session-queue. Drop the previous server's world so the new one starts
+    /// from nothing: blocks and their meshes, the spawn (the first MOVE_PLAYER
+    /// places us afresh), and the per-world session state.
+    private func forgetWorld() {
+        client.world.removeAllBlocks()
+        blockCache.removeAll()
+        player.clearSpawn()
+        fragile = nil
+        terrainLoading = false
+        worldReadyLogged = false
+        print("[session] forgot the previous server's world"); fflush(stdout)
+    }
+
     private func repostForNewRenderer() {
         lastPostedAtlasGen = -1
         fullRemesh = true

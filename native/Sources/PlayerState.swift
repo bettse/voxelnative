@@ -154,6 +154,9 @@ final class PlayerState {
     struct Snapshot { var feet: SIMD3<Float>; var yaw: Float; var pitch: Float; var meshRef: SIMD3<Float> }
 
     var haveSpawn: Bool { lock.lock(); defer { lock.unlock() }; return _haveSpawn }
+    /// Forget the spawn: the next MOVE_PLAYER is a new world's first placement
+    /// (and re-anchors the mesh reference), not a teleport within this one.
+    func clearSpawn() { lock.lock(); defer { lock.unlock() }; _haveSpawn = false }
     /// (grounded, vy) for clipping diagnostics.
     func debugVertical() -> (Bool, Float) { lock.lock(); defer { lock.unlock() }; return (_grounded, _vy) }
 
