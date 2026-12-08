@@ -72,7 +72,9 @@ final class WorldSession {
     // UserDefaults.
     static let activePasswordAccount = "active"
     static let legacyPasswordKey = "vrdev.password"
-    static let password: String = {
+    // Read on every connect (not once per process): the launcher may have
+    // activated another saved server, with its own password, since the last.
+    static var password: String {
         let d = UserDefaults.standard
         let legacy = d.string(forKey: legacyPasswordKey).flatMap { $0.isEmpty ? nil : $0 }
         guard Keychain.available else {
@@ -89,7 +91,7 @@ final class WorldSession {
         let p = legacy ?? UUID().uuidString
         if Keychain.set(p, for: activePasswordAccount) { d.removeObject(forKey: legacyPasswordKey) }
         return p
-    }()
+    }
     static let walkSpeed: Float = 4.0   // m/s
     static let turnSpeed: Float = 2.2   // rad/s at full stick
 
@@ -1506,6 +1508,9 @@ final class WorldSession {
         let server = "\(Self.host):\(Self.port)"
         let newServer = lastServer != nil && lastServer != server
         lastServer = server
+        // The login the launcher activated for this server (main-thread reads:
+        // UserDefaults and the Keychain), handed to the client for this connect.
+        let (name, password) = (Self.playerName, Self.password)
         // The reconnect-lifecycle flags and connProblem are session-queue state
         // (scheduleReconnect and the callbacks read them there), so set them on
         // the queue, not from this main-thread call. connect() also mutates
@@ -1521,6 +1526,7 @@ final class WorldSession {
             self.setPhase(.connecting)
             if newServer { self.forgetWorld() }
             self.repostForNewRenderer()
+            self.client.setCredentials(name: name, password: password)
             self.client.connect(host: Self.host, port: Self.port)
         }
         let t = DispatchSource.makeTimerSource(queue: queue)

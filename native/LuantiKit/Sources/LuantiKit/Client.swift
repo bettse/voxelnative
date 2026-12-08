@@ -342,9 +342,15 @@ public final class Client {
     /// Blocks the server streams within (PLAYERPOS wanted_range). Settable so a
     /// view-distance slider can trade draw distance for GPU/thermal load.
     public var wantedRange = 8 { didSet { wantedRange = max(2, min(15, wantedRange)) } }
-    private let name: String
+    private var name: String
     public var playerName: String { name }
-    private let password: String
+    private var password: String
+    /// The login for the next connect. The launcher can switch servers within
+    /// one app run, and each saved server carries its own name and password.
+    public func setCredentials(name: String, password: String) {
+        self.name = name; self.password = password
+        objects.localPlayerName = name
+    }
     /// Statbar HUD elements keyed by server-assigned id, tracked so a later
     /// TOCLIENT_HUDCHANGE (which addresses an element by id) can update the right
     /// one. We only keep statbar-type elements; each is (icon text, number).
