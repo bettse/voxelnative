@@ -67,28 +67,69 @@ typedef struct
     float  fogDist;   // metres from the eye, for the distance fog
 } ColorInOut;
 
+// sRGB transfer, exact (IEC 61966-2-1), per channel.
+static inline float3 srgbEncode(float3 c)
+{
+    c = max(c, 0.0);
+    return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, 12.92 * c, c <= 0.0031308);
+}
+static inline float3 srgbDecode(float3 c)
+{
+    c = max(c, 0.0);
+    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+}
+
 // The engine's fog (nodes/opengl_fragment.glsl): linear from fog_start*range
 // to range, blending toward the sky's horizon colour. fog.x = range in metres,
 // fog.y = 1/(1 - fog_start).
+static inline float fogClarity(float dist, constant Uniforms & uniforms)
+{
+    return clamp(uniforms.fog.y - uniforms.fog.y * dist / uniforms.fog.x, 0.0, 1.0);
+}
 static inline float3 applyFog(float3 col, float dist, constant Uniforms & uniforms)
 {
-    float clarity = clamp(uniforms.fog.y - uniforms.fog.y * dist / uniforms.fog.x, 0.0, 1.0);
-    return mix(uniforms.fogColor.rgb, col, clarity);
+    return mix(uniforms.fogColor.rgb, col, fogClarity(dist, uniforms));
+}
+// The same blend on an sRGB-encoded colour: the fog colour is a linear
+// value the attachment encodes on write, so encode it to match.
+static inline float3 applyFogEncoded(float3 enc, float dist, constant Uniforms & uniforms)
+{
+    return mix(srgbEncode(uniforms.fogColor.rgb), enc, fogClarity(dist, uniforms));
 }
 
-// Two vertex light formats (WorldMesher.packSmoothLight / unpackLight):
-// a node's param1 byte, day + night*16 with whole banks; or, past 1024, the
-// averaged smooth-light banks in 1/16 steps in separate bytes. Averaged
-// fractional banks can't share the byte format: the night fraction bled into
-// the day nibble and drew dark bands at the edge of torch light.
+// World light is applied to the texel AS STORED, i.e. in sRGB-encoded space,
+// the way the desktop client does it: its textures are not sRGB-decoded and
+// its framebuffer is not sRGB, so vertex colour x texel is an 8-bit
+// gamma-space multiply. Our atlas is an _srgb texture (sampled linear) and
+// the layer encodes on write, so a linear multiply here came out far
+// brighter in the dark: measured in a torch tunnel against desktop 5.17,
+// light level 4 was 1.6x and level 2 was 2.9x the desktop's brightness
+// relative to level 12. Encode, multiply, fog (also in encoded space on
+// desktop), decode back for the attachment. The biome tint and face shade
+// are part of that vertex colour on desktop, so they multiply here too.
+static inline float3 litEncoded(float3 texel, float3 tint, float shade, float3 lit)
+{
+    return srgbEncode(texel) * tint * shade * lit;
+}
+
+static inline float luantiLight(float x);
+
+// Two vertex light formats (WorldMesher.packSmoothLight / unpackLight), both
+// returned as the engine's decoded brightness per bank, 0..1: a node's param1
+// byte, day + night*16 with whole light levels, decoded through the light
+// curve here (entities, particles, the wield item); or, past 1024, the
+// mesher's smooth light, already curved and averaged, in 1/255 steps in
+// separate bytes. Averaged banks can't share the byte format: the night
+// fraction bled into the day nibble and drew dark bands at the edge of torch
+// light.
 static inline float2 unpackLight(float packed) {
     if (packed >= 1024.0) {
         float q = packed - 1024.0;
         float nq = floor(q / 256.0);
-        return float2(q - nq * 256.0, nq) / 16.0;
+        return float2(q - nq * 256.0, nq) / 255.0;
     }
     float night = floor(packed / 16.0);
-    return float2(packed - night * 16.0, night);
+    return float2(luantiLight((packed - night * 16.0) / 15.0), luantiLight(night / 15.0));
 }
 
 // Unpack a biome tint packed as r + g*256 + b*65536 (each 0..255) into 0..1 RGB.
@@ -105,6 +146,7 @@ static inline half3 unpackTint(float p) {
 static inline float luantiLight(float x)
 {
     x = clamp(x, 0.0, 1.0);
+    if (x <= 0.0) { return 0.0; }   // light_LUT[0] is pinned to 0 (the boost's tail is not)
     float b = (-0.5 * x + 1.5) * x * x;
     float t = (x - 0.5) / 0.2;
     b += 0.2 * exp(-0.5 * t * t);
@@ -120,9 +162,9 @@ static inline float luantiLight(float x)
 // rest is artificial light at a flat 1.04, then a small blue lift in the dark
 // (final_color_blend). Blending the raw nibbles first and decoding once made
 // night ~30% darker and a grey instead of the desktop's blue moonlight.
-static inline float3 bankLit(float dayNibble, float nightNibble, float r)
+// D and N are the curved brightness of each bank (unpackLight).
+static inline float3 bankLit(float D, float N, float r)
 {
-    float D = luantiLight(dayNibble), N = luantiLight(nightNibble);
     float sun = max(D - N, 0.0);
     float3 dl = float3(r - 0.04, r - 0.04, 0.98 * r + 0.078);
     float3 lit = sun * dl + N * 1.04;
@@ -131,14 +173,14 @@ static inline float3 bankLit(float dayNibble, float nightNibble, float r)
     return lit;
 }
 
-// Per-vertex light: unpack the mesher's byte (day nibble low, night nibble
-// high) and decode both banks. The packed byte must never be interpolated
-// raw (that scrambled the day bank wherever the night bank differed between
-// corners), which is why the nibbles come apart here, before any interpolation.
+// Per-vertex light: unpack the vertex's light into the two curved banks and
+// blend them. The packed value must never be interpolated raw (that scrambled
+// the day bank wherever the night bank differed between corners), which is
+// why the banks come apart here, before any interpolation.
 static inline float3 vertexLit(float packed, float daylight)
 {
     float2 l = unpackLight(packed);
-    return bankLit(l.x / 15.0, l.y / 15.0, daylight);
+    return bankLit(l.x, l.y, daylight);
 }
 
 // The engine's shaders/nodes/opengl_vertex.glsl smoothTriangleWave: a
@@ -266,12 +308,15 @@ constexpr sampler liquidSampler(mag_filter::nearest, min_filter::linear, mip_fil
 static inline float4 worldLit(half4 c, ColorInOut in, constant Uniforms & uniforms)
 {
     half3 rgb = c.a > 0.0h ? c.rgb / c.a : c.rgb;   // un-premultiply
-    rgb *= in.tint;                                 // biome palette tint (white = no change)
-    float3 lit = float3(rgb) * in.shade * in.lit;
-    // SET_LIGHTING saturation (1 = untouched), the engine's luma weights.
+    // Biome palette tint (white = no change), face shade and day/night light,
+    // all in encoded space (see litEncoded), then the fog.
+    float3 enc = litEncoded(float3(rgb), float3(in.tint), in.shade, in.lit);
+    float3 lit = srgbDecode(applyFogEncoded(enc, in.fogDist, uniforms));
+    // SET_LIGHTING saturation (1 = untouched), the engine's luma weights. The
+    // engine's second stage applies it after linearising, so it stays here.
     float luma = dot(lit, float3(0.213, 0.715, 0.072));
     lit = mix(float3(luma), lit, uniforms.saturation);
-    return float4(applyFog(lit, in.fogDist, uniforms), 1.0);
+    return float4(lit, 1.0);
 }
 
 // The node atlas is two arrays: 16px pixel-art layers, and 64px layers for
@@ -336,11 +381,16 @@ static float3 shadeEntity(half3 rgb, ColorInOut in, constant Uniforms & uniforms
     // A negative shade (see entityVertex) is an explicit multiply: item colour.
     bool grey = in.shade < 0 || (abs(tintRGB.r - tintRGB.g) < 0.02h && abs(tintRGB.g - tintRGB.b) < 0.02h);
     half str = (grey || all(tintRGB > half3(0.99h))) ? 0.0h : 0.7h;
-    rgb = grey ? rgb * tintRGB : mix(rgb, tintRGB, str);
-    float3 lit = float3(rgb) * abs(in.shade) * in.lit;
+    // Tint, shade and light in encoded space like the world (litEncoded): a
+    // tint is a byte colour, so it belongs on the encoded texel too.
+    float3 enc = srgbEncode(float3(rgb));
+    float3 t = float3(tintRGB);
+    enc = grey ? enc * t : mix(enc, t, float(str));
+    enc *= abs(in.shade) * in.lit;
+    float3 lit = srgbDecode(applyFogEncoded(enc, in.fogDist, uniforms));
     float luma = dot(lit, float3(0.213, 0.715, 0.072));
     lit = mix(float3(luma), lit, uniforms.saturation);
-    return applyFog(lit, in.fogDist, uniforms);
+    return lit;
 }
 
 fragment float4 entityFragment(ColorInOut in [[stage_in]],
@@ -427,7 +477,6 @@ fragment float4 liquidFragment(ColorInOut in [[stage_in]],
 {
     half4 c = sampleAtlas(atlas, atlasBig, liquidSampler, in.uv, in.layer);
     half3 rgb = c.a > 0.0h ? c.rgb / c.a : c.rgb;   // un-premultiply
-    rgb *= in.tint;                                 // biome palette tint (white = no change)
     // The mesher flags lava with a negative shade; it glows instead of being
     // treated as translucent blue water.
     bool lava = in.shade < 0.0;
@@ -435,21 +484,24 @@ fragment float4 liquidFragment(ColorInOut in [[stage_in]],
     if (lava) {
         // Self-lit and opaque: keep the native orange, lift it so it reads as
         // molten day or night, and don't apply the water blue/alpha.
-        float3 col = float3(rgb) * shade * 1.25;
+        float3 col = float3(rgb * in.tint) * shade * 1.25;
         col = clamp(col, 0.0, 1.0);
         return float4(applyFog(col, in.fogDist, uniforms), 1.0);
     }
+    // Biome tint, shade and light in encoded space like the world (litEncoded).
+    float3 tint = float3(in.tint);
     // Stained glass: the mesher flags it with shade + 2. Use the texture's own
     // alpha (so a 40%-alpha pane reads as 40% translucent) with day/night light
     // and biome tint, but NONE of the water blue nudge or fixed 0.7 alpha.
     if (in.shade > 1.5) {
         float gshade = in.shade - 2.0;
-        return float4(applyFog(float3(rgb) * gshade * in.lit, in.fogDist, uniforms), float(c.a));
+        float3 enc = litEncoded(float3(rgb), tint, gshade, in.lit);
+        return float4(srgbDecode(applyFogEncoded(enc, in.fogDist, uniforms)), float(c.a));
     }
-    float3 col = float3(rgb) * shade * in.lit;
+    float3 enc = litEncoded(float3(rgb), tint, shade, in.lit);
     // Nudge toward VoxeLibre water blue so even a pale/animated tile reads as water.
-    col = mix(col, col * float3(0.55, 0.75, 1.15), 0.35);
-    return float4(applyFog(col, in.fogDist, uniforms), 0.7);
+    enc = mix(enc, enc * float3(0.55, 0.75, 1.15), 0.35);
+    return float4(srgbDecode(applyFogEncoded(enc, in.fogDist, uniforms)), 0.7);
 }
 
 // Hash for the star field and moon mottle (the cloud noise is a baked

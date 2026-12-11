@@ -106,16 +106,18 @@ final class MeshHandoff {
         return out
     }
 
-    /// A vertex light value as day and night banks in 1/16 steps (0...240).
-    /// Two formats come in: a node's param1 byte (day + night*16, whole banks)
-    /// or, from 1024, smooth light (day + night*256, 1/16 steps).
+    /// A vertex light value as day and night banks of curved brightness
+    /// (0...255, WorldMesher.packSmoothLight). Two formats come in: a node's
+    /// param1 byte (day + night*16, whole light levels), run through the light
+    /// curve here, or, from 1024, smooth light (day + night*256) already curved.
     static func lightBytes(_ v: Float) -> (UInt8, UInt8) {
         let p = max(0, Int(v.rounded()))
         if p >= 1024 {
             let q = p - 1024
             return (UInt8(clamping: q & 0xFF), UInt8(clamping: q >> 8))
         }
-        return (UInt8(clamping: (p & 0x0F) * 16), UInt8(clamping: ((p >> 4) & 0x0F) * 16))
+        let t = WorldMesher.lightCurveTable
+        return (UInt8(clamping: Int((t[p & 0x0F] * 255).rounded())), UInt8(clamping: Int((t[(p >> 4) & 0x0F] * 255).rounded())))
     }
 
     /// A packed tint (r + g*256 + b*65536) as RGB565: white stays exact.

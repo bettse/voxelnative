@@ -227,23 +227,47 @@ public enum WorldMesher {
     /// night there spills 16*frac into the day nibble on decode, so a torch's
     /// 9.5 night next to day 15 read back as night 10, day 7: a dark band at
     /// the edge of any torch light, day or night. The engine keeps
-    /// the banks in separate bytes (mapblock_mesh.cpp); this does the same in
-    /// 1/16 steps, offset past 1024 so the shader tells it from a plain byte.
-    /// Exact in float32 (max 1024 + 240 + 240*256).
+    /// the banks in separate bytes (mapblock_mesh.cpp); this does the same,
+    /// offset past 1024 so the shader tells it from a plain byte.
+    ///
+    /// The banks are the engine's DECODED brightness (light.cpp light curve,
+    /// 0...1 in 1/255 steps), not light levels: the engine runs each sampled
+    /// node through the curve first, averages those, and then darkens by the
+    /// occlusion factor (mapblock_mesh.cpp getSmoothLightCombined). Averaging
+    /// the levels and curving once in the shader put the occlusion factor on
+    /// the wrong side of the curve: next to a wall, where every floor corner
+    /// has two solid samples, light 4 read 30% darker than desktop and light
+    /// 12 7% brighter, so caves and tunnels had more contrast than desktop.
+    /// Exact in float32 (max 1024 + 255 + 255*256).
     @inline(__always)
     public static func packSmoothLight(day: Float, night: Float) -> Float {
-        let dq = (max(0, min(15, day)) * 16).rounded(), nq = (max(0, min(15, night)) * 16).rounded()
+        let dq = (max(0, min(1, day)) * 255).rounded(), nq = (max(0, min(1, night)) * 255).rounded()
         return 1024 + dq + nq * 256
     }
+    /// The engine's light curve (light.cpp set_light_curve with the default
+    /// settings: lighting_alpha 0, lighting_beta 1.5, boost 0.2 at 0.5 +/- 0.2,
+    /// gamma 1), light level fraction (level/15) -> brightness 0...1. The same
+    /// polynomial as Shaders.metal luantiLight, which decodes plain param1
+    /// bytes (entities, particles) on the GPU.
+    public static func lightCurve(_ x: Float) -> Float {
+        let x = max(0, min(1, x))
+        if x <= 0 { return 0 }   // light_LUT[0] is pinned to 0 (the boost's tail is not)
+        var b = (-0.5 * x + 1.5) * x * x
+        let t = (x - 0.5) / 0.2
+        b += 0.2 * expf(-0.5 * t * t)
+        return max(0, min(1, b))
+    }
+    /// lightCurve for each light level 0...15.
+    public static let lightCurveTable: [Float] = (0...15).map { lightCurve(Float($0) / 15) }
     /// Inverse of the vertex light packing, both formats (mirrors Shaders.metal
-    /// unpackLight): (day, night) on 0...15.
+    /// unpackLight): (day, night) as curved brightness on 0...1.
     public static func unpackLight(_ p: Float) -> (day: Float, night: Float) {
         if p >= 1024 {
             let q = p - 1024, nq = (q / 256).rounded(.down)
-            return ((q - nq * 256) / 16, nq / 16)
+            return ((q - nq * 256) / 255, nq / 255)
         }
         let n = (p / 16).rounded(.down)
-        return (p - n * 16, n)
+        return (lightCurveTable[Int(p - n * 16)], lightCurveTable[Int(n)])
     }
 
     /// Rotate a tile UV by R90/180/270 (content_mapblock applies this to the
@@ -520,8 +544,11 @@ public enum WorldMesher {
         // nodes that share the corner on the face's outer side (the neighbour
         // plus the three beside it along the face plane), skipping opaque ones,
         // and darken by how many of the four are opaque (Luanti's ao_gamma 1.8
-        // table). Returns the packed day + night*16 value for the vertex.
+        // table). Each sample is decoded through the light curve before the
+        // average, like the engine, so the occlusion darkens brightness, not
+        // light level (see packSmoothLight). Returns the packed vertex value.
         let aoAmount: [Float] = [1, 0.85, 0.68, 0.46, 0.46]
+        let curve = WorldMesher.lightCurveTable
         // A sample that occludes light instead of carrying it: opaque cubes, any
         // solid drawtype (plantlike_rooted is a full base cube), and any node
         // without param_type light, whose param1 is not a light value at all
@@ -547,7 +574,7 @@ public enum WorldMesher {
                 if id == WorldMap.CONTENT_IGNORE { continue }
                 if occludesLight(id) { ao += 1; continue }
                 let l = cNodeLight(sp)
-                day += Float(l & 0x0F); night += Float(l >> 4); count += 1
+                day += curve[Int(l & 0x0F)]; night += curve[Int(l >> 4)]; count += 1
                 let d = l & 0x0F
                 if d < loDay { loDay = d; loId = id; loPos = sp; loLight = l }
                 if d > hiDay { hiDay = d }
@@ -559,10 +586,10 @@ public enum WorldMesher {
             // produces the answer in native.log with no settings flipped.
             if ao == 0, count >= 2, hiDay >= loDay + 6 { WorldMesher.noteDarkSample(nodes, id: loId, light: loLight, at: loPos, hi: hiDay, face: np &- normal, normal: normal) }
             if count == 0 {
-                let l = cNodeLight(np); day = Float(l & 0x0F); night = Float(l >> 4); count = 1
+                let l = cNodeLight(np); day = curve[Int(l & 0x0F)]; night = curve[Int(l >> 4)]; count = 1
             }
             let k = aoAmount[min(ao, 4)]
-            let d = min(15, (day / Float(count)) * k), n = min(15, (night / Float(count)) * k)
+            let d = min(1, (day / Float(count)) * k), n = min(1, (night / Float(count)) * k)
             return WorldMesher.packSmoothLight(day: d, night: n)
         }
         // Smooth light for a vertex of a see-through node (plants, mesh nodes),
@@ -586,13 +613,13 @@ public enum WorldMesher {
                 if id == WorldMap.CONTENT_IGNORE { continue }
                 if occludesLight(id) { ao += 1; continue }
                 let l = cNodeLight(sp)
-                day += Float(l & 0x0F); night += Float(l >> 4); count += 1
+                day += curve[Int(l & 0x0F)]; night += curve[Int(l >> 4)]; count += 1
             }
             if count == 0 {
-                let l = cNodeLight(g); day = Float(l & 0x0F); night = Float(l >> 4); count = 1
+                let l = cNodeLight(g); day = curve[Int(l & 0x0F)]; night = curve[Int(l >> 4)]; count = 1
             }
             let k = aoOctant[min(ao, 8)]
-            let v = WorldMesher.packSmoothLight(day: min(15, day / Float(count) * k), night: min(15, night / Float(count) * k))
+            let v = WorldMesher.packSmoothLight(day: min(1, day / Float(count) * k), night: min(1, night / Float(count) * k))
             octantCache[key] = v
             return v
         }

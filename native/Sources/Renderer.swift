@@ -376,6 +376,7 @@ actor Renderer {
     let appModel: AppModel
 
     init(_ layerRenderer: LayerRenderer, appModel: AppModel) {
+        print("[renderer] layer colour format \(layerRenderer.configuration.colorFormat.rawValue) (bgra8Unorm_srgb=\(MTLPixelFormat.bgra8Unorm_srgb.rawValue) rgba16Float=\(MTLPixelFormat.rgba16Float.rawValue))"); fflush(stdout)
         self.layerRenderer = layerRenderer
         self.device = layerRenderer.device
         self.appModel = appModel

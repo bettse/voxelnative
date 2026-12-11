@@ -133,13 +133,26 @@ final class RelightTests: XCTestCase {
     /// day 15 decoded as night 10, day 7): the dark ring at the edge of held
     /// torch light and the streak on daytime snow.
     func testSmoothLightPackingKeepsBanksApart() {
-        for (d, n): (Float, Float) in [(15, 9.5), (15, 0.5), (12.75, 8.5), (0, 14.9375), (15, 15), (0, 0)] {
+        for (d, n): (Float, Float) in [(1, 0.63), (1, 0.03), (0.85, 0.57), (0, 0.996), (1, 1), (0, 0)] {
             let u = WorldMesher.unpackLight(WorldMesher.packSmoothLight(day: d, night: n))
-            XCTAssertEqual(u.day, d, accuracy: 1.0 / 32, "day for (\(d), \(n))")
-            XCTAssertEqual(u.night, n, accuracy: 1.0 / 32, "night for (\(d), \(n))")
+            XCTAssertEqual(u.day, d, accuracy: 1.0 / 400, "day for (\(d), \(n))")
+            XCTAssertEqual(u.night, n, accuracy: 1.0 / 400, "night for (\(d), \(n))")
         }
-        // The plain byte format still decodes as before.
+        // The plain byte format decodes each level through the light curve.
         let b = WorldMesher.unpackLight(Float(0x3F))   // day 15, night 3
-        XCTAssertEqual(b.day, 15); XCTAssertEqual(b.night, 3)
+        XCTAssertEqual(b.day, 1); XCTAssertEqual(b.night, WorldMesher.lightCurve(3.0 / 15))
+    }
+
+    /// The light curve is the engine's (light.cpp, default settings): level 0
+    /// black, level 15 full, and the dark end is far below linear (level 4 is
+    /// about a fifth, not a quarter) with the mid boost peaking around level 7.
+    func testLightCurveMatchesEngine() {
+        XCTAssertEqual(WorldMesher.lightCurve(0), 0)
+        XCTAssertEqual(WorldMesher.lightCurve(1), 1)
+        // light_LUT values for 5.17 with the defaults (255 * curve, truncated),
+        // give or take the truncation.
+        for (level, lut) in [(1, 6), (2, 16), (4, 50), (7, 120), (8, 139), (12, 196), (14, 234)] {
+            XCTAssertEqual(Int(WorldMesher.lightCurve(Float(level) / 15) * 255), lut, accuracy: 1, "level \(level)")
+        }
     }
 }
